@@ -299,20 +299,51 @@ describe("the cell run commands", () => {
     expect(execution.calls.filter(([name]) => name === "execute")).toEqual([]);
   });
 
-  it("keeps a replacement execution and kernel provider after the old edges detach", async () => {
-    const services = require("../lib/services");
-    const execution = makeExecution();
-    const oldExecution = mainModule.consumeJupyterExecution(execution);
-    disposables.add(mainModule.consumeJupyterExecution(execution));
-    oldExecution.dispose();
-    expect(services.getExecution()).toBe(execution);
-    const firstKernel = { name: "first" };
-    const secondKernel = { name: "second" };
-    const oldKernel = mainModule.consumeJupyterKernel(firstKernel);
-    disposables.add(mainModule.consumeJupyterKernel(secondKernel));
-    oldKernel.dispose();
-    expect(services.getKernel()).toBe(secondKernel);
-  });
+  for (const [name, getter] of [
+    ["jupyter.execution", "getExecution"],
+    ["jupyter.kernel", "getKernel"],
+    ["jupyter.output", "getOutput"],
+  ]) {
+    function publish(service) {
+      const edge = lumine.packages.serviceHub.provide(name, "1.0.0", service);
+      disposables.add(edge);
+      return edge;
+    }
+
+    it(`selects the most recently registered live ${name} provider`, () => {
+      const current = require("../lib/services")[getter];
+      const first = { name: "first" };
+      const second = { name: "second" };
+      const older = publish(first);
+      expect(current()).toBe(first);
+      const newer = publish(second);
+      expect(current()).toBe(second);
+
+      newer.dispose();
+      expect(current()).toBe(first);
+
+      const replacement = publish(second);
+      older.dispose();
+      expect(current()).toBe(second);
+      replacement.dispose();
+      expect(current()).toBeNull();
+    });
+
+    it(`keeps separate ${name} registrations with the same service object`, () => {
+      const current = require("../lib/services")[getter];
+      const service = {};
+      const older = publish(service);
+      const newer = publish(service);
+
+      newer.dispose();
+      expect(current()).toBe(service);
+      const replacement = publish(service);
+      older.dispose();
+      expect(current()).toBe(service);
+      replacement.dispose();
+      expect(current()).toBeNull();
+    });
+  }
 
   it("cancels run-all when source changes before block preparation finishes", async () => {
     const execution = consume(makeExecution());
@@ -336,24 +367,29 @@ describe("the cell run commands", () => {
     expect(execution.calls).toEqual([]);
   });
 
-  it("hands prepared blocks to the currently published provider for the invoking editor", async () => {
-    const previous = makeExecution();
-    const execution = makeExecution();
-    const hub = lumine.packages.serviceHub;
-    const previousEdge = hub.provide("jupyter.execution", "1.0.0", previous);
-    disposables.add(previousEdge);
-    const preparation = holdPreparation("getExecutionBlocks");
-    const pending = require("../lib/run-cells").runAll(editor);
-    await preparation.ready;
-    disposables.add(hub.provide("jupyter.execution", "1.0.0", execution));
-    previousEdge.dispose();
-    await lumine.workspace.open("other-pane.py");
-    preparation.resume();
-    await pending;
-    expect(previous.calls).toEqual([]);
-    expect(execution.calls.length).toBe(1);
-    expect(execution.calls[0][3].item).toBe(editor);
-  });
+  for (const withdrawn of ["older", "newer"]) {
+    it(`hands prepared blocks to the live execution provider after withdrawing the ${withdrawn} one`, async () => {
+      const older = makeExecution();
+      const newer = makeExecution();
+      const hub = lumine.packages.serviceHub;
+      const olderEdge = hub.provide("jupyter.execution", "1.0.0", older);
+      disposables.add(olderEdge);
+      const preparation = holdPreparation("getExecutionBlocks");
+      const pending = require("../lib/run-cells").runAll(editor);
+      await preparation.ready;
+      const newerEdge = hub.provide("jupyter.execution", "1.0.0", newer);
+      disposables.add(newerEdge);
+      const [retiredEdge, retired, live] =
+        withdrawn === "older" ? [olderEdge, older, newer] : [newerEdge, newer, older];
+      retiredEdge.dispose();
+      await lumine.workspace.open("other-pane.py");
+      preparation.resume();
+      await pending;
+      expect(retired.calls).toEqual([]);
+      expect(live.calls.length).toBe(1);
+      expect(live.calls[0][3].item).toBe(editor);
+    });
+  }
 
   it("keeps the invocation's cursor limit when restarting before run-all-above", async () => {
     const execution = consume(makeExecution());

@@ -8,17 +8,17 @@ const { parseNotebook } = require("../lib/nbformat");
 const services = require("../lib/services");
 
 describe("notebook export", () => {
-  let editor, temporaryDirectory;
+  let editor, temporaryDirectory, kernelReleases;
 
   beforeEach(async () => {
     jasmine.attachToDOM(lumine.workspace.getElement());
     editor = await lumine.workspace.open();
-    services.setKernel(null);
+    kernelReleases = [];
     temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "jupyter-cells-export-"));
   });
 
   afterEach(async () => {
-    services.setKernel(null);
+    for (const release of kernelReleases) release();
     const pane = lumine.workspace.paneForItem(editor);
     if (pane) await pane.destroyItem(editor, true);
     await fs.rm(temporaryDirectory, { recursive: true, force: true });
@@ -55,7 +55,7 @@ describe("notebook export", () => {
     });
     const kernelSpec = { name: "python3", display_name: "Python 3", language: "python" };
     const previous = jasmine.createSpy("previous kernel provider");
-    services.setKernel({ getKernelForEditor: previous });
+    kernelReleases.push(services.addKernel({ getKernelForEditor: previous }));
     const filePath = path.join(temporaryDirectory, "export.ipynb");
     spyOn(lumine.window, "showSaveDialog").and.resolveTo({ canceled: false, filePath });
 
@@ -66,9 +66,11 @@ describe("notebook export", () => {
         throw new Error("Export finished before preparing its cells");
       }),
     ]);
-    services.setKernel({
-      getKernelForEditor: (candidate) => (candidate === editor ? { kernelSpec } : null),
-    });
+    kernelReleases.push(
+      services.addKernel({
+        getKernelForEditor: (candidate) => (candidate === editor ? { kernelSpec } : null),
+      }),
+    );
     handoff.resolve();
     await pending;
 
