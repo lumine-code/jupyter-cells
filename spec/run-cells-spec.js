@@ -21,7 +21,7 @@ function makeExecution() {
 }
 
 describe("the cell run commands", () => {
-  let mainModule, editor, disposables, runtimeRequest;
+  let mainModule, editor, disposables;
 
   const markers = ["# %%", "a = 1", "# %% markdown", "# text", "# %%", "b = 2"].join("\n");
 
@@ -29,10 +29,6 @@ describe("the cell run commands", () => {
     jasmine.attachToDOM(lumine.workspace.getElement());
     disposables = new CompositeDisposable();
     lumine.notifications.clear();
-    runtimeRequest = spyOn(lumine.packages, "requestService").and.returnValue(
-      Promise.resolve(true),
-    );
-
     const pack = await lumine.packages.activatePackage(packageRoot);
     mainModule = pack.mainModule;
     await lumine.packages.activatePackage("language-python");
@@ -59,6 +55,20 @@ describe("the cell run commands", () => {
     return lumine.commands.dispatch(lumine.views.getView(editor), command);
   };
 
+  function holdPreparation(method) {
+    const cells = require("../lib/cells");
+    const prepare = cells[method].bind(cells);
+    const ready = Promise.withResolvers();
+    const handoff = Promise.withResolvers();
+    spyOn(cells, method).and.callFake(async (...args) => {
+      const result = await prepare(...args);
+      ready.resolve();
+      await handoff.promise;
+      return result;
+    });
+    return { ready: ready.promise, resume: handoff.resolve };
+  }
+
   it("hands the cursor's cell to the execution service as one block", async () => {
     const execution = consume(makeExecution());
     editor.setCursorBufferPosition([1, 0]);
@@ -67,7 +77,6 @@ describe("the cell run commands", () => {
     await microtasks();
 
     const run = execution.calls.find(([name]) => name === "execute");
-    expect(runtimeRequest).not.toHaveBeenCalled();
     expect(run[1]).toBe(editor);
     expect(run[2]).toEqual([{ code: "a = 1", row: 1, cellType: "code" }]);
   });
@@ -241,6 +250,7 @@ describe("the cell run commands", () => {
   });
 
   it("says what is missing when no execution service is consumed", async () => {
+    const lookup = spyOn(lumine.packages, "requestService").and.callThrough();
     editor.setCursorBufferPosition([1, 0]);
 
     await dispatch("jupyter-cells:run-cell");
@@ -250,7 +260,7 @@ describe("the cell run commands", () => {
     expect(notifications.length).toBe(1);
     expect(notifications[0].getType()).toBe("warning");
     expect(notifications[0].getMessage()).toContain("jupyter-repl");
-    expect(runtimeRequest).toHaveBeenCalledWith("jupyter.execution", "^1.0.0");
+    expect(lookup).not.toHaveBeenCalled();
   });
 
   it("keeps empty typed cells inert and runs the following code only once", async () => {
@@ -273,21 +283,18 @@ describe("the cell run commands", () => {
     }
   });
 
-  it("cancels a cell run if source changes while the execution service is pending", async () => {
+  it("cancels a cell run if source changes before block preparation finishes", async () => {
     editor.setText("# %% Harmless\nharmless()\n# %% Code\ndangerous()\n");
     editor.setCursorBufferPosition([1, 0]);
     const execution = consume(makeExecution());
-    let resume;
-    const deferred = new Promise((resolve) => {
-      resume = resolve;
-    });
-    spyOn(require("../lib/services"), "requestExecution").and.returnValue(deferred);
+    const preparation = holdPreparation("getExecutionBlocks");
     const pending = require("../lib/run-cells").runCell(editor);
+    await preparation.ready;
     editor.getBuffer().delete([
       [0, 0],
       [2, 0],
     ]);
-    resume(execution);
+    preparation.resume();
     await pending;
     expect(execution.calls.filter(([name]) => name === "execute")).toEqual([]);
   });
@@ -298,7 +305,7 @@ describe("the cell run commands", () => {
     const oldExecution = mainModule.consumeJupyterExecution(execution);
     disposables.add(mainModule.consumeJupyterExecution(execution));
     oldExecution.dispose();
-    expect(await services.requestExecution()).toBe(execution);
+    expect(services.getExecution()).toBe(execution);
     const firstKernel = { name: "first" };
     const secondKernel = { name: "second" };
     const oldKernel = mainModule.consumeJupyterKernel(firstKernel);
@@ -307,77 +314,55 @@ describe("the cell run commands", () => {
     expect(services.getKernel()).toBe(secondKernel);
   });
 
-  it("cancels run-all when source changes during service activation", async () => {
+  it("cancels run-all when source changes before block preparation finishes", async () => {
     const execution = consume(makeExecution());
-    let release;
-    spyOn(require("../lib/services"), "requestExecution").and.returnValue(
-      new Promise((resolve) => {
-        release = resolve;
-      }),
-    );
+    const preparation = holdPreparation("getExecutionBlocks");
     const pending = require("../lib/run-cells").runAll(editor);
+    await preparation.ready;
     editor.setText("# %%\ndangerous()\n");
-    release(execution);
+    preparation.resume();
     await pending;
     expect(execution.calls).toEqual([]);
   });
 
-  it("cancels a run when the grammar changes during service activation", async () => {
+  it("cancels a run when the grammar changes before index preparation finishes", async () => {
     const execution = consume(makeExecution());
-    let release;
-    spyOn(require("../lib/services"), "requestExecution").and.returnValue(
-      new Promise((resolve) => {
-        release = resolve;
-      }),
-    );
+    const preparation = holdPreparation("refreshIndex");
     const pending = require("../lib/run-cells").runCell(editor);
+    await preparation.ready;
     editor.setGrammar(lumine.grammars.nullGrammar);
-    release(execution);
+    preparation.resume();
     await pending;
     expect(execution.calls).toEqual([]);
   });
 
-  it("keeps the invoked notebook when focus changes during service activation", async () => {
-    const execution = consume(makeExecution());
-    const item = { isDestroyed: () => false };
-    const targets = [{ id: "cell", source: "original()" }];
-    const adapter = {
-      getRunTargets: () => targets,
-      getRunTarget: () => targets[0],
-      getKernelOwner: () => item,
-    };
-    disposables.add(
-      mainModule.consumeJupyterAdapter({
-        getAdapterForItem: (candidate) => (candidate === item ? adapter : null),
-      }),
-    );
-    let release;
-    spyOn(require("../lib/services"), "requestExecution").and.returnValue(
-      new Promise((resolve) => {
-        release = resolve;
-      }),
-    );
-    const pending = require("../lib/run-cells").runCell(null, false, item);
+  it("hands prepared blocks to the currently published provider for the invoking editor", async () => {
+    const previous = makeExecution();
+    const execution = makeExecution();
+    const hub = lumine.packages.serviceHub;
+    const previousEdge = hub.provide("jupyter.execution", "1.0.0", previous);
+    disposables.add(previousEdge);
+    const preparation = holdPreparation("getExecutionBlocks");
+    const pending = require("../lib/run-cells").runAll(editor);
+    await preparation.ready;
+    disposables.add(hub.provide("jupyter.execution", "1.0.0", execution));
+    previousEdge.dispose();
     await lumine.workspace.open("other-pane.py");
-    release(execution);
+    preparation.resume();
     await pending;
+    expect(previous.calls).toEqual([]);
     expect(execution.calls.length).toBe(1);
-    expect(execution.calls[0][3].item).toBe(item);
+    expect(execution.calls[0][3].item).toBe(editor);
   });
 
   it("keeps the invocation's cursor limit when restarting before run-all-above", async () => {
     const execution = consume(makeExecution());
-    let release;
-    spyOn(require("../lib/services"), "requestExecution").and.returnValue(
-      new Promise((resolve) => {
-        release = resolve;
-      }),
-    );
+    const preparation = holdPreparation("getExecutionBlocks");
     editor.setCursorBufferPosition([3, 0]);
     const pending = require("../lib/run-cells").recalculateAllAbove(editor);
-    await microtasks();
+    await preparation.ready;
     editor.setCursorBufferPosition([5, 0]);
-    release(execution);
+    preparation.resume();
     await pending;
     const run = execution.calls.find(([name]) => name === "execute");
     expect(run[2].map((block) => block.code)).toEqual(["a = 1", "text"]);

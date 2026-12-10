@@ -3,7 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 describe("Notebook import opening context", () => {
-  let directory, notebookPath, importer, services, load, command, releases, previousEditors;
+  let directory, notebookPath, importer, load, command, releases, previousEditors;
 
   beforeEach(async () => {
     jasmine.useRealClock();
@@ -12,8 +12,6 @@ describe("Notebook import opening context", () => {
     await lumine.packages.activatePackage("language-ipython");
     const pack = await lumine.packages.activatePackage("jupyter-cells");
     importer = require(path.join(pack.path, "lib/import-notebook"));
-    services = require(path.join(pack.path, "lib/services"));
-    services.setOutput(null);
     load = spyOn(importer, "_loadNotebook").and.callThrough();
     command = spyOn(importer, "importNotebook").and.callThrough();
     releases = [];
@@ -45,7 +43,6 @@ describe("Notebook import opening context", () => {
     await Promise.allSettled(
       [...command.calls.all(), ...load.calls.all()].map(({ returnValue }) => returnValue),
     );
-    services.setOutput(null);
     for (const editor of lumine.workspace.getTextEditors())
       if (!previousEditors.has(editor)) editor.destroy();
     await lumine.packages.deactivatePackage("jupyter-cells");
@@ -206,35 +203,56 @@ describe("Notebook import opening context", () => {
     expect(workspace.getTextEditors().filter((editor) => !previousEditors.has(editor))).toEqual([]);
   });
 
-  it("does not restore saved outputs after cancellation while the output service is pending", async () => {
-    const { original } = panes();
-    const controller = new AbortController();
-    let requested, release;
-    const started = new Promise((resolve) => {
-      requested = resolve;
+  function holdImportValidation() {
+    const ready = Promise.withResolvers();
+    const validation = Promise.withResolvers();
+    releases.push(validation.resolve);
+    const assign = lumine.grammars.assignLanguageMode.bind(lumine.grammars);
+    spyOn(lumine.grammars, "assignLanguageMode").and.callFake((buffer, id) => {
+      const result = assign(buffer, id);
+      if (id !== "source.python.ipy") return result;
+      const editor = lumine.workspace.getTextEditors().find((item) => item.getBuffer() === buffer);
+      if (!editor || jasmine.isSpy(editor.whenGrammarSettled)) return result;
+      const settle = editor.whenGrammarSettled.bind(editor);
+      spyOn(editor, "whenGrammarSettled").and.callFake(async () => {
+        const settled = await settle();
+        if (editor.getText().includes("answer = 42")) {
+          ready.resolve(editor);
+          await validation.promise;
+        }
+        return settled;
+      });
+      return result;
     });
-    const service = new Promise((resolve) => {
-      release = resolve;
-    });
-    releases.push(() => release(null));
-    spyOn(services, "requestOutput").and.callFake(() => {
-      requested();
-      return service;
-    });
-    const output = { importOutputs: jasmine.createSpy("importOutputs") };
-    lumine.config.set("jupyter-cells.importNotebookResults", true);
-    const pending = open(original, controller.signal);
-    await started;
-    const editor = original.getActiveItem();
-    expect(editor.getText()).toContain("answer = 42");
-    controller.abort();
-    services.setOutput(output);
-    release(output);
-    await pending;
-    await load.calls.mostRecent().returnValue;
+    return { ready: ready.promise, resume: validation.resolve };
+  }
 
-    expect(output.importOutputs).not.toHaveBeenCalled();
-    expect(editor.isDestroyed()).toBe(false);
-    expect(editor.getText()).toContain("answer = 42");
-  });
+  for (const canceled of [false, true]) {
+    const title = canceled
+      ? "keeps imported source and skips saved outputs after cancellation during validation"
+      : "restores saved outputs through a provider published during validation";
+    it(title, async () => {
+      const { original } = panes();
+      const controller = new AbortController();
+      const validation = holdImportValidation();
+      const output = { importOutputs: jasmine.createSpy("importOutputs") };
+      lumine.config.set("jupyter-cells.importNotebookResults", true);
+      const pending = open(original, controller.signal);
+      const editor = await validation.ready;
+      expect(editor).toBe(original.getActiveItem());
+      const registration = lumine.packages.serviceHub.provide("jupyter.output", "1.0.0", output);
+      try {
+        if (canceled) controller.abort();
+        validation.resume();
+        await pending;
+        await load.calls.mostRecent().returnValue;
+      } finally {
+        registration.dispose();
+      }
+
+      expect(output.importOutputs).toHaveBeenCalledTimes(canceled ? 0 : 1);
+      expect(editor.isDestroyed()).toBe(false);
+      expect(editor.getText()).toContain("answer = 42");
+    });
+  }
 });

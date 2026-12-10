@@ -39,26 +39,57 @@ describe("notebook export", () => {
     );
   });
 
-  it("requests jupyter.kernel before reading notebook metadata", async () => {
-    const kernelSpec = { name: "python3", display_name: "Python 3", language: "python" };
-    const request = spyOn(lumine.packages, "requestService").and.callFake(async () => {
-      services.setKernel({
-        getKernelForEditor: (candidate) => (candidate === editor ? { kernelSpec } : null),
-      });
-      return true;
+  it("reads kernel metadata from the provider current after cell preparation", async () => {
+    await lumine.packages.activatePackage("language-python");
+    lumine.grammars.assignLanguageMode(editor.getBuffer(), "source.python");
+    editor.setText("# %%\nanswer = 42\n");
+
+    const settle = editor.whenGrammarSettled.bind(editor);
+    const ready = Promise.withResolvers();
+    const handoff = Promise.withResolvers();
+    spyOn(editor, "whenGrammarSettled").and.callFake(async (...args) => {
+      const settled = await settle(...args);
+      ready.resolve();
+      await handoff.promise;
+      return settled;
     });
+    const kernelSpec = { name: "python3", display_name: "Python 3", language: "python" };
+    const previous = jasmine.createSpy("previous kernel provider");
+    services.setKernel({ getKernelForEditor: previous });
     const filePath = path.join(temporaryDirectory, "export.ipynb");
+    spyOn(lumine.window, "showSaveDialog").and.resolveTo({ canceled: false, filePath });
+
+    const pending = exportNotebook(editor);
+    await Promise.race([
+      ready.promise,
+      pending.then(() => {
+        throw new Error("Export finished before preparing its cells");
+      }),
+    ]);
+    services.setKernel({
+      getKernelForEditor: (candidate) => (candidate === editor ? { kernelSpec } : null),
+    });
+    handoff.resolve();
+    await pending;
+
+    expect(previous).not.toHaveBeenCalled();
+    const notebook = parseNotebook(JSON.parse(await fs.readFile(filePath, "utf8")));
+    expect(notebook.metadata.kernelspec).toEqual(kernelSpec);
+    expect(notebook.cells[0].source).toContain("answer = 42");
+  });
+
+  it("exports without a kernelspec when no kernel provider is registered", async () => {
+    const filePath = path.join(temporaryDirectory, "no-kernel.ipynb");
     spyOn(lumine.window, "showSaveDialog").and.resolveTo({ canceled: false, filePath });
 
     await exportNotebook(editor);
 
-    expect(request).toHaveBeenCalledWith("jupyter.kernel", "^1.0.0");
-    expect(JSON.parse(await fs.readFile(filePath, "utf8")).metadata.kernelspec).toEqual(kernelSpec);
+    expect(JSON.parse(await fs.readFile(filePath, "utf8")).metadata.kernelspec).toBeUndefined();
   });
 });
 
 describe("notebook marker round-trip", () => {
-  let runtimeRequest, temporaryDirectory;
+  let info, temporaryDirectory;
 
   async function writeNotebook(name, original) {
     const notebookPath = path.join(temporaryDirectory, name + ".ipynb");
@@ -108,9 +139,7 @@ describe("notebook marker round-trip", () => {
   beforeEach(async () => {
     await lumine.packages.activatePackage("language-python");
     await lumine.packages.activatePackage(path.resolve(__dirname, "..", "..", "language-ipython"));
-    runtimeRequest = spyOn(lumine.packages, "requestService").and.returnValue(
-      Promise.resolve(true),
-    );
+    info = spyOn(lumine.notifications, "addInfo");
     temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "jupyter-cells-"));
   });
 
@@ -159,7 +188,9 @@ describe("notebook marker round-trip", () => {
     const roundTripped = parseNotebook(await buildNotebook(editor));
     expect(roundTripped.cells.map((cell) => cell.cell_type)).toEqual(["code", "markdown"]);
     expect(roundTripped.cells.map((cell) => cell.source)).toEqual(["value = 1", "Heading\nbody"]);
-    expect(runtimeRequest).toHaveBeenCalledWith("jupyter.output", "^1.0.0");
+    expect(info).toHaveBeenCalledWith(
+      "Install the jupyter-repl package to render the notebook's saved results inline.",
+    );
     expect(editor.getGrammar().scopeName).toBe("source.python.ipy");
     expect(editor.getSaveDialogOptions().defaultPath).toBe(
       path.join(temporaryDirectory, "markers.ipy"),
@@ -282,7 +313,7 @@ describe("notebook marker round-trip", () => {
       expect(message).toBe("Notebook cannot be converted without changing its source");
       expect(options.detail).toBe(`Path: ${notebookPath}\nCell: 2\nLine: 2`);
       expect(options.description).toContain("Open the notebook directly");
-      expect(runtimeRequest).not.toHaveBeenCalled();
+      expect(info).not.toHaveBeenCalled();
       expect(await fs.readFile(notebookPath, "utf8")).toBe(serialized);
     });
   }
@@ -323,7 +354,7 @@ describe("notebook marker round-trip", () => {
     const [message, options] = warnings.calls.mostRecent().args;
     expect(message).toContain("source editor changed");
     expect(options.detail).toContain("Your edits were preserved");
-    expect(runtimeRequest).not.toHaveBeenCalled();
+    expect(info).not.toHaveBeenCalled();
     expect(await fs.readFile(notebookPath, "utf8")).toBe(serialized);
   });
 
@@ -342,7 +373,7 @@ describe("notebook marker round-trip", () => {
 
     expect(request.editor.isDestroyed()).toBe(false);
     expect(request.editor.getPath()).toBe(savePath);
-    expect(runtimeRequest).not.toHaveBeenCalled();
+    expect(info).not.toHaveBeenCalled();
   });
 
   it("preserves a grammar override chosen while import validation awaits its tree", async () => {
@@ -366,7 +397,7 @@ describe("notebook marker round-trip", () => {
     expect(request.editor.getGrammar().scopeName).toBe("source.python");
     expect(lumine.grammars.getAssignedLanguageId(request.editor.getBuffer())).toBe("source.python");
     expect(warnings.calls.mostRecent().args[0]).toContain("source editor changed");
-    expect(runtimeRequest).not.toHaveBeenCalled();
+    expect(info).not.toHaveBeenCalled();
     expect(await fs.readFile(notebookPath, "utf8")).toBe(serialized);
   });
 

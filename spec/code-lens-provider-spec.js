@@ -37,9 +37,7 @@ describe("the code-lens provider", () => {
     mainModule = pack.mainModule;
     provider = mainModule.provideCodeLens();
     lumine.config.set("jupyter-cells.codeLenses", true);
-    runtimeRequest = spyOn(lumine.packages, "requestService").and.returnValue(
-      Promise.resolve(true),
-    );
+    runtimeRequest = spyOn(lumine.packages, "requestService").and.callThrough();
 
     await lumine.packages.activatePackage("language-python");
     editor = await lumine.workspace.open("code-lens-cells.py");
@@ -272,14 +270,14 @@ describe("the code-lens provider", () => {
     expect(await provider.codeLenses(editor)).toBeNull();
   });
 
-  it("keeps the links visible without the execution service and explains a failed request", async () => {
+  it("keeps the links visible without the execution service and explains why a run cannot start", async () => {
     disposables.dispose();
     const lenses = await provider.codeLenses(editor);
     const runCell = lenses.find((lens) => lens.range[0][0] === 0 && lens.title === "Run Cell");
 
     await runCell.execute();
 
-    expect(runtimeRequest).toHaveBeenCalledWith("jupyter.execution", "^1.0.0");
+    expect(runtimeRequest).not.toHaveBeenCalled();
     expect(lumine.notifications.getNotifications().at(-1).getMessage()).toContain("jupyter-repl");
   });
 
@@ -329,27 +327,40 @@ describe("the code-lens provider", () => {
     }
   });
 
-  it("cancels a lens run if its source shifts while service activation is pending", async () => {
-    editor.setText("# %% Harmless\nharmless()\n# %% Code\ndangerous()\n");
-    const lenses = await provider.codeLenses(editor);
-    const execution = {
-      execute: ({ editor: target, blocks }) => {
-        runs.push({ target, blocks });
-      },
-    };
-    let resume;
-    const deferred = new Promise((resolve) => {
-      resume = resolve;
+  for (const change of ["the source shifts", "the provider is replaced"]) {
+    it(`cancels a lens run if ${change} during block preparation`, async () => {
+      editor.setText("# %% Harmless\nharmless()\n# %% Code\ndangerous()\n");
+      const lenses = await provider.codeLenses(editor);
+      const cells = require("../lib/cells");
+      const prepare = cells.getExecutionBlocks.bind(cells);
+      const ready = Promise.withResolvers();
+      const handoff = Promise.withResolvers();
+      spyOn(cells, "getExecutionBlocks").and.callFake(async (...args) => {
+        const blocks = await prepare(...args);
+        ready.resolve();
+        await handoff.promise;
+        return blocks;
+      });
+      const runCell = lenses.find((lens) => lens.range[0][0] === 0 && lens.title === "Run Cell");
+      const pending = runCell.execute();
+      await ready.promise;
+      const replacement = jasmine.createSpy("replacement execute");
+      if (change === "the source shifts") {
+        editor.getBuffer().delete([
+          [0, 0],
+          [2, 0],
+        ]);
+      } else {
+        disposables.add(
+          lumine.packages.serviceHub.provide("jupyter.execution", "1.0.0", {
+            execute: replacement,
+          }),
+        );
+      }
+      handoff.resolve();
+      await pending;
+      expect(runs).toEqual([]);
+      expect(replacement).not.toHaveBeenCalled();
     });
-    spyOn(require("../lib/services"), "requestExecution").and.returnValue(deferred);
-    const runCell = lenses.find((lens) => lens.range[0][0] === 0 && lens.title === "Run Cell");
-    const pending = runCell.execute();
-    editor.getBuffer().delete([
-      [0, 0],
-      [2, 0],
-    ]);
-    resume(execution);
-    await pending;
-    expect(runs).toEqual([]);
-  });
+  }
 });
