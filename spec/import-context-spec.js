@@ -84,6 +84,7 @@ describe("Notebook import opening context", () => {
 
   it("imports into the requested center pane after another pane becomes active during file reading", async () => {
     const { original, another } = panes();
+    const activate = spyOn(lumine.packages, "activatePackage").and.callThrough();
     const read = holdRead();
     const pending = open(original);
     await read.started;
@@ -97,8 +98,30 @@ describe("Notebook import opening context", () => {
     expect(editors.length).toBe(1);
     expect(editors[0].getText()).toContain("answer = 42");
     expect(editors[0].getGrammar().scopeName).toBe("source.python.ipy");
+    expect(editors[0].getSaveDialogOptions().defaultPath).toBe(path.join(directory, "model.ipy"));
+    expect(activate).not.toHaveBeenCalledWith("language-ipython");
     expect(lumine.workspace.paneForItem(editors[0])).toBe(original);
     expect(another.getItems()).toEqual([]);
+  });
+
+  it("imports with Python when no IPython grammar is registered", async () => {
+    await lumine.packages.deactivatePackage("language-ipython");
+    expect(lumine.grammars.grammarForScopeName("source.python.ipy")).toBeFalsy();
+    const activate = spyOn(lumine.packages, "activatePackage").and.callThrough();
+    const pane = lumine.workspace.getCenter().getActivePane();
+
+    await open(pane);
+
+    const editors = lumine.workspace
+      .getTextEditors()
+      .filter((editor) => !previousEditors.has(editor));
+    expect(editors.length).toBe(1);
+    const [editor] = editors;
+    expect(editor.getGrammar().scopeName).toBe("source.python");
+    expect(editor.getText()).toContain("# %%");
+    expect(editor.getText()).toContain("answer = 42");
+    expect(editor.getSaveDialogOptions().defaultPath).not.toBe(path.join(directory, "model.ipy"));
+    expect(activate).not.toHaveBeenCalledWith("language-ipython");
   });
 
   for (const retirement of ["cancellation", "pane closure", "package deactivation"]) {
