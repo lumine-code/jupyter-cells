@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { CompositeDisposable, Disposable } = require("lumine");
 
 describe("Notebook import opening context", () => {
   let directory, notebookPath, importer, load, command, releases, previousEditors;
@@ -276,6 +277,75 @@ describe("Notebook import opening context", () => {
       expect(output.importOutputs).toHaveBeenCalledTimes(canceled ? 0 : 1);
       expect(editor.isDestroyed()).toBe(false);
       expect(editor.getText()).toContain("answer = 42");
+    });
+  }
+
+  for (const withSurvivor of [true, false]) {
+    const remaining = withSurvivor ? "another renderer" : "no renderer";
+    it(`stops mounting saved output when Markdown conversion retires its provider with ${remaining}`, async () => {
+      const { original } = panes();
+      const notebook = JSON.parse(fs.readFileSync(notebookPath, "utf8"));
+      notebook.cells.unshift({
+        cell_type: "markdown",
+        source: ["# Introduction\n"],
+        metadata: {},
+      });
+      fs.writeFileSync(notebookPath, JSON.stringify(notebook));
+      lumine.config.set("jupyter-cells.importNotebookResults", true);
+      const info = spyOn(lumine.notifications, "addInfo");
+      const payload = { output_type: "display_data", data: { "text/plain": "intro" } };
+      const survivor = {
+        markdownToOutput: jasmine.createSpy("live Markdown conversion").and.returnValue(payload),
+        importOutputs: jasmine.createSpy("live output mount"),
+      };
+      const publications = { registrations: new CompositeDisposable() };
+      const retiring = {
+        markdownToOutput: jasmine.createSpy("retiring Markdown conversion").and.callFake(() => {
+          publications.registrations.dispose();
+          return payload;
+        }),
+        importOutputs: jasmine.createSpy("retiring output mount"),
+      };
+      const hub = lumine.packages.serviceHub;
+      const services = require("../lib/services");
+      let duringCleanup;
+      const cleanup = hub.consume(
+        "spec.before-cells-output",
+        "1.0.0",
+        () =>
+          new Disposable(() => {
+            duringCleanup = services.getOutput();
+          }),
+      );
+      const older = withSurvivor ? hub.provide("jupyter.output", "1.0.0", survivor) : null;
+      try {
+        hub.provideForActivation("spec.before-cells-output", { "1.0.0": {} }, publications);
+        hub.provideForActivation("jupyter.output", { "1.0.0": retiring }, publications);
+        await open(original);
+
+        expect(retiring.markdownToOutput).toHaveBeenCalledTimes(1);
+        expect(duringCleanup).toBe(older ? survivor : null);
+        expect(retiring.importOutputs).not.toHaveBeenCalled();
+        expect(survivor.importOutputs).not.toHaveBeenCalled();
+        expect(original.getActiveItem().getText()).toContain("answer = 42");
+
+        await open(original);
+        const editor = original.getActiveItem();
+        expect(editor.getText()).toContain("answer = 42");
+        if (older) {
+          expect(survivor.importOutputs).toHaveBeenCalledTimes(2);
+          expect(survivor.importOutputs.calls.first().args[0]).toBe(editor);
+          expect(survivor.importOutputs.calls.first().args[1].outputs).toEqual([payload]);
+        } else {
+          expect(info).toHaveBeenCalledOnceWith(
+            "Install the jupyter-repl package to render the notebook's saved results inline.",
+          );
+        }
+      } finally {
+        cleanup.dispose();
+        publications.registrations.dispose();
+        older?.dispose();
+      }
     });
   }
 });
