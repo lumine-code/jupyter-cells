@@ -18,7 +18,7 @@ describe("notebook export", () => {
   });
 
   afterEach(async () => {
-    for (const release of kernelReleases) release();
+    for (const release of kernelReleases) release.dispose();
     const pane = lumine.workspace.paneForItem(editor);
     if (pane) await pane.destroyItem(editor, true);
     await fs.rm(temporaryDirectory, { recursive: true, force: true });

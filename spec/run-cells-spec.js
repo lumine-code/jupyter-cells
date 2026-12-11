@@ -1,5 +1,5 @@
 const path = require("path");
-const { CompositeDisposable } = require("lumine");
+const { CompositeDisposable, Disposable } = require("lumine");
 
 const packageRoot = path.join(__dirname, "..");
 
@@ -327,6 +327,36 @@ describe("the cell run commands", () => {
       expect(current()).toBe(second);
       replacement.dispose();
       expect(current()).toBeNull();
+    });
+
+    it(`selects the fallback ${name} provider before its own cleanup runs`, () => {
+      const current = require("../lib/services")[getter];
+      const hub = lumine.packages.serviceHub;
+      const first = {};
+      const second = {};
+      const publications = { registrations: new CompositeDisposable() };
+      const beforeService = "spec.before-cells-service";
+      let duringCleanup;
+      disposables.add(
+        publications.registrations,
+        hub.consume(
+          beforeService,
+          "1.0.0",
+          () =>
+            new Disposable(() => {
+              duringCleanup = current();
+            }),
+        ),
+      );
+      publish(first);
+      hub.provideForActivation(beforeService, { "1.0.0": {} }, publications);
+      hub.provideForActivation(name, { "1.0.0": second }, publications);
+      expect(current()).toBe(second);
+
+      publications.registrations.dispose();
+
+      expect(duringCleanup).toBe(first);
+      expect(current()).toBe(first);
     });
 
     it(`keeps separate ${name} registrations with the same service object`, () => {
