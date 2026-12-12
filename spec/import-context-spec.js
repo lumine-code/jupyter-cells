@@ -83,6 +83,47 @@ describe("Notebook import opening context", () => {
     return lumine.workspace.open(notebookPath, { opener: "jupyter-cells", pane, signal });
   }
 
+  it("recognizes the new source buffer without enumerating open editors", async () => {
+    const pane = lumine.workspace.getCenter().getActivePane();
+    const scan = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
+    await importer._loadNotebook(notebookPath, false, { pane });
+    expect(pane.getActiveItem().getText()).toContain("answer = 42");
+    expect(scan).not.toHaveBeenCalled();
+  });
+
+  it("does not overwrite a new source changed by another opening observer", async () => {
+    const pane = lumine.workspace.getCenter().getActivePane();
+    const listener = lumine.workspace.onDidAddTextEditor(({ textEditor }) => {
+      textEditor.setText("local edit");
+    });
+    try {
+      await importer._loadNotebook(notebookPath, false, { pane });
+      expect(pane.getActiveItem().getText()).toBe("local edit");
+    } finally {
+      listener.dispose();
+    }
+  });
+
+  for (const changed of [false, true]) {
+    it(`only removes an unclaimed empty import after cancellation${changed ? " and a reverted edit" : ""}`, async () => {
+      const pane = lumine.workspace.getCenter().getActivePane();
+      const controller = new AbortController();
+      let editor;
+      const openEditor = lumine.workspace.open.bind(lumine.workspace);
+      spyOn(lumine.workspace, "open").and.callFake(async (...args) => {
+        editor = await openEditor(...args);
+        if (changed) {
+          editor.setText("typed and reverted");
+          editor.setText("");
+        }
+        controller.abort();
+        return editor;
+      });
+      await importer._loadNotebook(notebookPath, false, { pane, signal: controller.signal });
+      expect(editor.isDestroyed()).toBe(!changed);
+    });
+  }
+
   it("imports into the requested center pane after another pane becomes active during file reading", async () => {
     const { original, another } = panes();
     const activate = spyOn(lumine.packages, "activatePackage").and.callThrough();
@@ -250,6 +291,26 @@ describe("Notebook import opening context", () => {
     });
     return { ready: ready.promise, resume: validation.resolve };
   }
+
+  it("retires saved output after a path changes away and back during validation", async () => {
+    const pane = lumine.workspace.getCenter().getActivePane();
+    const validation = holdImportValidation();
+    const output = { importOutputs: jasmine.createSpy("importOutputs") };
+    const registration = lumine.packages.serviceHub.provide("jupyter.output", "1.0.0", output);
+    try {
+      const pending = importer._loadNotebook(notebookPath, true, { pane });
+      const editor = await validation.ready;
+      editor.getBuffer().setPath(path.join(directory, "changed.ipy"));
+      editor.getBuffer().setPath(null);
+      validation.resume();
+      await pending;
+      expect(editor.isDestroyed()).toBeFalse();
+      expect(editor.getText()).toContain("answer = 42");
+      expect(output.importOutputs).not.toHaveBeenCalled();
+    } finally {
+      registration.dispose();
+    }
+  });
 
   for (const canceled of [false, true]) {
     const title = canceled
