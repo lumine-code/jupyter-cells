@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 
 const { exportNotebook, buildNotebook } = require("../lib/export-notebook");
+const cells = require("../lib/cells");
 const { _loadNotebook } = require("../lib/import-notebook");
 const { parseNotebook } = require("../lib/nbformat");
 const services = require("../lib/services");
@@ -87,6 +88,60 @@ describe("notebook export", () => {
     await exportNotebook(editor);
 
     expect(JSON.parse(await fs.readFile(filePath, "utf8")).metadata.kernelspec).toBeUndefined();
+  });
+
+  for (const change of ["close", "edit", "rename away and back"]) {
+    it(`keeps an existing destination after a source ${change} during cell preparation`, async () => {
+      const filePath = path.join(temporaryDirectory, "existing.ipynb");
+      await fs.writeFile(filePath, "previous contents");
+      spyOn(lumine.window, "showSaveDialog").and.resolveTo({ canceled: false, filePath });
+      const ready = Promise.withResolvers();
+      const prepared = Promise.withResolvers();
+      spyOn(cells, "getCellDescriptors").and.callFake(() => {
+        ready.resolve();
+        return prepared.promise;
+      });
+      const pending = exportNotebook(editor);
+      await ready.promise;
+      try {
+        if (change === "close") editor.destroy();
+        else if (change === "edit") editor.setText("newer input");
+        else {
+          editor.getBuffer().setPath(path.join(temporaryDirectory, "other.ipy"));
+          editor.getBuffer().setPath(null);
+        }
+      } finally {
+        prepared.resolve([]);
+      }
+      await pending;
+      expect(await fs.readFile(filePath, "utf8")).toBe("previous contents");
+    });
+  }
+
+  it("writes repeated exports to a destination in confirmation order", async () => {
+    const filePath = path.join(temporaryDirectory, "same.ipynb");
+    spyOn(lumine.window, "showSaveDialog").and.resolveTo({ canceled: false, filePath });
+    const ready = Promise.withResolvers();
+    const prepared = Promise.withResolvers();
+    const descriptors = spyOn(cells, "getCellDescriptors").and.callFake(() => {
+      if (descriptors.calls.count() === 1) {
+        ready.resolve();
+        return prepared.promise;
+      }
+      return Promise.resolve([{ cellType: "code", source: "second" }]);
+    });
+    const first = exportNotebook(editor);
+    await ready.promise;
+    const second = exportNotebook(editor);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(descriptors).toHaveBeenCalledTimes(1);
+    prepared.resolve([{ cellType: "code", source: "first" }]);
+    await Promise.all([first, second]);
+    expect(descriptors).toHaveBeenCalledTimes(2);
+    expect(parseNotebook(JSON.parse(await fs.readFile(filePath, "utf8"))).cells[0].source).toBe(
+      "second",
+    );
   });
 });
 
