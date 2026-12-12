@@ -247,6 +247,7 @@ describe("notebook marker round-trip", () => {
     expect(roundTripped.cells.map((cell) => cell.source)).toEqual(["value = 1", "Heading\nbody"]);
     expect(info).toHaveBeenCalledWith(
       "Install the jupyter-repl package to render the notebook's saved results inline.",
+      { window: lumine.workspace.getMainWindow() },
     );
     expect(editor.getGrammar().scopeName).toBe("source.python.ipy");
     expect(editor.getSaveDialogOptions().defaultPath).toBe(

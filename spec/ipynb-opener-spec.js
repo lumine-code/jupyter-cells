@@ -32,7 +32,22 @@ describe("the notebook import file opener", () => {
     expect(choiceFor()).toEqual(
       jasmine.objectContaining({ label: "Import Notebook as Source", isDefault: false }),
     );
-    expect(choiceFor().destinations).toEqual(["current"]);
+    expect(choiceFor().destinations).toEqual(["current", "new-window", "detached-window"]);
+  });
+
+  it("sends the import choice to the new project window without importing here", async () => {
+    const start = spyOn(lumine.applicationDelegate, "open");
+    const load = spyOn(require("../lib/import-notebook"), "_loadNotebook");
+    await lumine.workspace.openPathInNewWindow(notebookPath, { opener: "jupyter-cells" });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start.calls.first().args[0]).toEqual(
+      jasmine.objectContaining({
+        opener: "jupyter-cells",
+        openerPath: notebookPath,
+        newWindow: true,
+      }),
+    );
+    expect(load).not.toHaveBeenCalled();
   });
 
   it("yields automatic opening to a notebook viewer while allowing explicit import", async () => {

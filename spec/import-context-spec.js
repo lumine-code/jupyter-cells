@@ -83,6 +83,50 @@ describe("Notebook import opening context", () => {
     return lumine.workspace.open(notebookPath, { opener: "jupyter-cells", pane, signal });
   }
 
+  it("returns the source presented once in the selected detached window", async () => {
+    const workspace = lumine.workspace;
+    const extra = await workspace.openEditorWindow({ show: false });
+    const pane = extra.getEditorContainer().getActivePane();
+    const opened = [];
+    const listener = workspace.onDidOpen(({ item }) => opened.push(item));
+    lumine.config.set("jupyter-cells.importNotebookResults", true);
+    const info = spyOn(lumine.notifications, "addInfo");
+    try {
+      const editor = await workspace.open(notebookPath, {
+        opener: "jupyter-cells",
+        destination: "detached-window",
+        pane,
+        sourceWindow: workspace.getMainWindow(),
+      });
+      expect(editor).toBe(pane.getActiveItem());
+      expect(editor.getText()).toContain("answer = 42");
+      expect(opened).toEqual([editor]);
+      expect(info).toHaveBeenCalledTimes(1);
+      expect(info.calls.first().args[1].window).toBe(extra);
+    } finally {
+      listener.dispose();
+    }
+  });
+
+  it("reports a failed detached import to the initiating window", async () => {
+    const workspace = lumine.workspace;
+    const extra = await workspace.openEditorWindow({ show: false });
+    const pane = extra.getEditorContainer().getActivePane();
+    const error = spyOn(lumine.notifications, "addError");
+    fs.writeFileSync(notebookPath, "invalid");
+    const editor = await workspace.open(notebookPath, {
+      opener: "jupyter-cells",
+      destination: "detached-window",
+      pane,
+      sourceWindow: workspace.getMainWindow(),
+    });
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error.calls.first().args[0]).toBe("Error not a valid notebook");
+    expect(error.calls.first().args[1].window).toBe(workspace.getMainWindow());
+    expect(editor).toBeUndefined();
+    expect(pane.getItems()).toEqual([]);
+  });
+
   it("recognizes the new source buffer without enumerating open editors", async () => {
     const pane = lumine.workspace.getCenter().getActivePane();
     const scan = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
@@ -400,6 +444,7 @@ describe("Notebook import opening context", () => {
         } else {
           expect(info).toHaveBeenCalledOnceWith(
             "Install the jupyter-repl package to render the notebook's saved results inline.",
+            { window: original.getContainer().getWindow() },
           );
         }
       } finally {
