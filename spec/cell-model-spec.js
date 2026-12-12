@@ -1,6 +1,7 @@
 const path = require("path");
 const { Point, Range } = require("lumine");
 const cells = require("../lib/cells");
+const legacy = require("../lib/legacy-cells");
 
 describe("settled typed cell descriptors", () => {
   let editor, registration;
@@ -259,10 +260,9 @@ describe("settled typed cell descriptors", () => {
 
   it("shares one scan for concurrent readers and invalidates synchronously on edits", async () => {
     await open("# %%\na = 1\n# %% [markdown]\n# text");
-    const builds = spyOn(
-      editor.getBuffer(),
-      editor.getBuffer().getLanguageMode().asynchronousSyntax ? "analyzeSyntax" : "scan",
-    ).and.callThrough();
+    const builds = editor.getBuffer().getLanguageMode().asynchronousSyntax
+      ? spyOn(editor.getBuffer(), "analyzeSyntax").and.callThrough()
+      : spyOn(legacy, "collect").and.callThrough();
     await Promise.all(
       Array.from({ length: 20 }, () => cells.getCellDescriptors(editor, new Range([1, 0], [1, 0]))),
     );
