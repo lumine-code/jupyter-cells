@@ -32,6 +32,7 @@ Commands available in `lumine-text-editor:not([mini]):not(.jupyter-notebook-cont
 
 - `jupyter-cells:run-cell`: run the cell holding the cursor,
 - `jupyter-cells:run-cell-and-move-down`: run the cell holding the cursor and move on to the next,
+- `jupyter-cells:move-down-and-run-cell` (`Alt-J C D`): move to the next existing cell and run it, staying there. An empty cell stops the step without executing later code,
 - `jupyter-cells:run-all`: run every cell in the file, from the top,
 - `jupyter-cells:run-all-above`: run every cell above the cursor,
 - `jupyter-cells:recalculate-all`: restart the kernel, clear the results, and run everything,

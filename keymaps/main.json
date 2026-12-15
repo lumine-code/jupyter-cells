@@ -4,6 +4,7 @@
     // with ordinary editing, quick fixes, and opening external applications.
     "alt-j c r": "jupyter-cells:run-cell",
     "alt-j c s": "jupyter-cells:run-cell-and-move-down",
+    "alt-j c d": "jupyter-cells:move-down-and-run-cell",
     "alt-j c a": "jupyter-cells:run-all"
   }
 }

@@ -29,6 +29,10 @@
                   "command": "jupyter-cells:run-cell-and-move-down"
                 },
                 {
+                  "label": "Move Down and Run Cell",
+                  "command": "jupyter-cells:move-down-and-run-cell"
+                },
+                {
                   "label": "Run All",
                   "command": "jupyter-cells:run-all"
                 },

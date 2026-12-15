@@ -81,6 +81,72 @@ describe("the cell run commands", () => {
     expect(run[2]).toEqual([{ code: "a = 1", row: 1, cellType: "code" }]);
   });
 
+  it("moves once per step, submits the whole next cell and stops at the last one", async () => {
+    const execution = consume(makeExecution());
+    const text = "# %%\na = 1\n# %%\nb = 2\nc = 3";
+    editor.setText(text);
+    editor.setCursorBufferPosition([1, 0]);
+    await dispatch("jupyter-cells:move-down-and-run-cell");
+    expect(editor.getCursorBufferPosition().toArray()).toEqual([3, 0]);
+    await dispatch("jupyter-cells:move-down-and-run-cell");
+    expect(editor.getText()).toBe(text);
+    expect(execution.calls.length).toBe(1);
+    expect(execution.calls[0][2]).toEqual([{ code: "b = 2\nc = 3", row: 4, cellType: "code" }]);
+    expect(execution.calls[0][3].moveDown).toBeFalse();
+  });
+
+  it("stops at an empty neighbour and preserves typed cells on subsequent steps", async () => {
+    const execution = consume(makeExecution());
+    editor.setText("# %%\na = 1\n# %%\n# %% [markdown]\n# Title\n# %% [raw]\n# raw\n# %%\nlater()");
+    editor.setCursorBufferPosition([1, 0]);
+    const step = () => dispatch("jupyter-cells:move-down-and-run-cell");
+    await step();
+    expect(editor.getCursorBufferPosition().row).toBe(2);
+    expect(execution.calls.length).toBe(0);
+    await step();
+    await step();
+    expect(execution.calls.map((call) => call[2][0].cellType)).toEqual(["markdown", "raw"]);
+    expect(editor.getCursorBufferPosition().row).toBe(6);
+  });
+
+  it("abandons a step when the user navigates during source preparation", async () => {
+    const execution = consume(makeExecution());
+    editor.setCursorBufferPosition([1, 0]);
+    const held = holdPreparation("getExecutionBlocks");
+    const pending = dispatch("jupyter-cells:move-down-and-run-cell");
+    await held.ready;
+    editor.setCursorBufferPosition([5, 0]);
+    held.resume();
+    await pending;
+    expect(execution.calls).toEqual([]);
+    expect(editor.getCursorBufferPosition().row).toBe(5);
+  });
+
+  it("uses the adapter's existing neighbour without triggering append-on-move", async () => {
+    const execution = consume(makeExecution());
+    const target = { id: "next", source: "next()" };
+    const item = {};
+    let active = "first";
+    const adapter = {
+      getKernelOwner: () => item,
+      getActiveTargetId: () => active,
+      getNextCellTarget: () => (active === "first" ? target : null),
+      getRunTarget: () => target,
+      focusTarget: (cell) => {
+        active = cell.id;
+      },
+      getNextRunTarget: jasmine.createSpy("append"),
+    };
+    disposables.add(mainModule.consumeJupyterAdapter({ getAdapterForItem: () => adapter }));
+    const { runNextCell } = require("../lib/run-cells");
+    await runNextCell(null, item);
+    await runNextCell(null, item);
+    expect(active).toBe("next");
+    expect(execution.calls.length).toBe(1);
+    expect(execution.calls[0][3].targets).toEqual([target]);
+    expect(adapter.getNextRunTarget).not.toHaveBeenCalled();
+  });
+
   it("captures the cell before moving down, and moves before running", async () => {
     const execution = consume(makeExecution());
     editor.setCursorBufferPosition([1, 0]);

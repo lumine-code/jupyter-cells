@@ -12,6 +12,7 @@ describe("jupyter-cells command scopes", () => {
     "export-notebook",
     "run-cell",
     "run-cell-and-move-down",
+    "move-down-and-run-cell",
     "run-all",
     "run-all-above",
     "recalculate-all",

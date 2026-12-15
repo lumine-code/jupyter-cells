@@ -76,9 +76,10 @@ describe("jupyter-cells package assets", () => {
     const block = keymap[selectors[0]];
     expect(block["alt-j c r"]).toBe("jupyter-cells:run-cell");
     expect(block["alt-j c s"]).toBe("jupyter-cells:run-cell-and-move-down");
+    expect(block["alt-j c d"]).toBe("jupyter-cells:move-down-and-run-cell");
     expect(block["alt-j c a"]).toBe("jupyter-cells:run-all");
     expect(Object.keys(block).some((keystrokes) => keystrokes.includes("enter"))).toBe(false);
-    expect(Object.keys(block).length).toBe(3);
+    expect(Object.keys(block).length).toBe(4);
   });
 
   it("keeps its commands in one Packages submenu", () => {
@@ -102,7 +103,8 @@ describe("jupyter-cells package assets", () => {
       }
     };
     collect(submenu.submenu);
-    expect(commands.length).toBe(17);
+    expect(commands.length).toBe(18);
+    expect(commands).toContain("jupyter-cells:move-down-and-run-cell");
     expect(commands.every((command) => command.startsWith("jupyter-cells:"))).toBe(true);
   });
 
