@@ -1,11 +1,14 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const {
   nextCell,
   previousCell,
   selectCell,
   moveCellDown,
   moveCellUp,
-} = require("../lib/cell-navi");
-const cells = require("../lib/cells");
+} = require("../../lib/cell-navi");
+const cells = require("../../lib/cells");
 const { getCommentStartString, getCellDescriptors } = cells;
 const path = require("path");
 const { TextBuffer } = require("lumine");
@@ -16,7 +19,7 @@ describe("cell navigation", () => {
   const open = async (grammarPackage, fileName, text) => {
     await lumine.packages.activatePackage(
       grammarPackage === "language-ipython"
-        ? path.resolve(__dirname, "..", "..", grammarPackage)
+        ? path.resolve(__dirname, "../../..", grammarPackage)
         : grammarPackage,
     );
     editor = await lumine.workspace.open(fileName);
@@ -28,21 +31,21 @@ describe("cell navigation", () => {
     return editor;
   };
 
-  it("moves the cursor between cells", async () => {
+  it("moves the cursor between cells", async (t) => {
     await open("language-python", "cell-navi.py", "a = 1\n# %%\nb = 2\n# %%\nc = 3\n");
     editor.setCursorBufferPosition([0, 0]);
-    const move = spyOn(editor, "setCursorBufferPosition").and.callThrough();
+    const move = t.mock.method(editor, "setCursorBufferPosition");
 
     await nextCell(editor);
-    expect(editor.getCursorBufferPosition().row).toBe(2);
-    expect(move.calls.mostRecent()?.args[1]?.mode).toBe("zone");
+    assert.equal(editor.getCursorBufferPosition().row, 2);
+    assert.equal(move.mock.calls.at(-1)?.arguments[1]?.mode, "zone");
     await nextCell(editor);
-    expect(editor.getCursorBufferPosition().row).toBe(4);
+    assert.equal(editor.getCursorBufferPosition().row, 4);
 
-    move.calls.reset();
+    move.mock.resetCalls();
     await previousCell(editor);
-    expect(editor.getCursorBufferPosition().row).toBe(2);
-    expect(move.calls.mostRecent()?.args[1]?.mode).toBe("zone");
+    assert.equal(editor.getCursorBufferPosition().row, 2);
+    assert.equal(move.mock.calls.at(-1)?.arguments[1]?.mode, "zone");
   });
 
   it("selects the cell around the cursor", async () => {
@@ -52,11 +55,11 @@ describe("cell navigation", () => {
     await selectCell(editor);
 
     const range = editor.getSelectedBufferRange();
-    expect(range.start.row).toBe(1);
-    expect(range.end.row).toBe(4);
+    assert.equal(range.start.row, 1);
+    assert.equal(range.end.row, 4);
   });
 
-  it("looks up a neighbor without rebuilding geometry for every indexed cell", async () => {
+  it("looks up a neighbor without rebuilding geometry for every indexed cell", async (t) => {
     await open("language-python", "navigation-index.py", "# %%\na = 1\n".repeat(256));
     const index = await cells.refreshIndex(editor);
     let reads = 0;
@@ -66,12 +69,19 @@ describe("cell navigation", () => {
         return target[key];
       },
     });
-    spyOn(cells, "refreshIndex").and.resolveTo({ ...index, entries });
+    t.mock.method(
+      cells,
+      "refreshIndex",
+      (
+        (value) => () =>
+          Promise.resolve(value)
+      )({ ...index, entries }),
+    );
     editor.setCursorBufferPosition([257, 0]);
     await nextCell(editor);
-    expect(editor.getCursorBufferPosition().row).toBe(259);
-    expect(reads).toBeGreaterThan(0);
-    expect(reads).toBeLessThan(12);
+    assert.equal(editor.getCursorBufferPosition().row, 259);
+    assert.ok(reads > 0);
+    assert.ok(reads < 12);
   });
 
   it("uses AST boundaries for IPython navigation and selects a markerless code file", async () => {
@@ -82,14 +92,14 @@ describe("cell navigation", () => {
     );
     editor.setCursorBufferPosition([0, 0]);
     await nextCell(editor);
-    expect(editor.getCursorBufferPosition().row).toBe(5);
+    assert.equal(editor.getCursorBufferPosition().row, 5);
     await nextCell(editor);
-    expect(editor.getCursorBufferPosition().row).toBe(7);
+    assert.equal(editor.getCursorBufferPosition().row, 7);
     await previousCell(editor);
-    expect(editor.getCursorBufferPosition().row).toBe(5);
+    assert.equal(editor.getCursorBufferPosition().row, 5);
     editor.setText("value = 1\n");
     await selectCell(editor);
-    expect(editor.getSelectedText()).toBe("value = 1\n");
+    assert.equal(editor.getSelectedText(), "value = 1\n");
   });
 
   it("invents the boundary marker in the grammar's own comment syntax", async () => {
@@ -101,8 +111,8 @@ describe("cell navigation", () => {
 
     await moveCellDown(editor);
 
-    expect(editor.getText()).toContain("// %%\na = 1;");
-    expect(editor.getText()).not.toContain("# %%");
+    assert.ok(editor.getText().includes("// %%\na = 1;"));
+    assert.ok(!editor.getText().includes("# %%"));
   });
 
   it("preserves typed source and its trailing newlines when moving a cell", async () => {
@@ -115,7 +125,8 @@ describe("cell navigation", () => {
     editor.setCursorBufferPosition([4, 0]);
     await moveCellDown(editor);
     const after = await getCellDescriptors(editor);
-    expect(after.map((cell) => [cell.cellType, cell.source])).toEqual(
+    assert.deepEqual(
+      after.map((cell) => [cell.cellType, cell.source]),
       [before[0], before[2], before[1]].map((cell) => [cell.cellType, cell.source]),
     );
   });
@@ -126,27 +137,27 @@ describe("cell navigation", () => {
     editor.setCursorBufferPosition([0, 0]);
 
     await nextCell(editor);
-    expect(editor.getCursorBufferPosition().row).toBe(0);
+    assert.ok(editor.getCursorBufferPosition().row === 0);
   });
 
-  it("moves shared marker and body snapshots and selects the moved cell after CRLF normalization", async () => {
+  it("moves shared marker and body snapshots and selects the moved cell after CRLF normalization", async (t) => {
     const first = "# %% First\r\na = 1";
     const second = "# %% Second\r\nb = 2";
     await open("language-python", "cell-navigation-crlf.py", first + "\r\n" + second);
     editor.setCursorBufferPosition([1, 0]);
-    const line = spyOn(editor, "lineTextForBufferRow").and.callThrough();
-    const range = spyOn(editor, "getTextInBufferRange").and.callThrough();
+    const line = t.mock.method(editor, "lineTextForBufferRow");
+    const range = t.mock.method(editor, "getTextInBufferRange");
     await moveCellDown(editor);
-    expect(line).not.toHaveBeenCalled();
-    expect(range).not.toHaveBeenCalled();
-    expect(editor.getText()).toBe(second + "\r\n" + first);
-    expect(editor.getSelectedText()).toBe(first);
+    assert.equal(line.mock.callCount(), 0);
+    assert.equal(range.mock.callCount(), 0);
+    assert.equal(editor.getText(), second + "\r\n" + first);
+    assert.equal(editor.getSelectedText(), first);
     await moveCellUp(editor);
-    expect(editor.getText()).toBe(first + "\r\n" + second);
-    expect(editor.getSelectedText()).toBe(first);
+    assert.equal(editor.getText(), first + "\r\n" + second);
+    assert.equal(editor.getSelectedText(), first);
   });
 
-  it("selects the moved cell when lone carriage returns become line breaks", async () => {
+  it("selects the moved cell when lone carriage returns become line breaks", async (t) => {
     const header = "# %% B\r\n";
     // The following CRLF is split across two reads of the reordered snapshot.
     const body = "x".repeat(4096 - header.length - 1);
@@ -156,26 +167,29 @@ describe("cell navigation", () => {
       "# %% A\rvalue\n" + header + body + "\r\n\nmore\rb = 2",
     );
     editor.setCursorBufferPosition([0, 0]);
-    const read = spyOn(editor, "getTextInBufferRange").and.callThrough();
+    const read = t.mock.method(editor, "getTextInBufferRange");
     await moveCellDown(editor);
-    expect(read).not.toHaveBeenCalled();
-    expect(editor.getText()).toBe("# %% B\n" + body + "\n\nmore\nb = 2\n# %% A\nvalue\n");
-    expect(editor.getSelectedText()).toBe("# %% A\nvalue\n");
+    assert.equal(read.mock.callCount(), 0);
+    assert.equal(editor.getText(), "# %% B\n" + body + "\n\nmore\nb = 2\n# %% A\nvalue\n");
+    assert.equal(editor.getSelectedText(), "# %% A\nvalue\n");
   });
 
   it("moves an empty cell whose marker is the last line", async () => {
     await open("language-python", "cell-navigation-empty.py", "# %% Filled\nx\n# %% Empty");
     editor.setCursorBufferPosition([2, 0]);
     await moveCellUp(editor);
-    expect(editor.getText()).toBe("# %% Empty\n\n# %% Filled\nx");
-    expect(editor.getSelectedText()).toBe("# %% Empty\n");
+    assert.equal(editor.getText(), "# %% Empty\n\n# %% Filled\nx");
+    assert.equal(editor.getSelectedText(), "# %% Empty\n");
   });
 
-  it("looks up an indented line and falls back to a block-comment opener", () => {
+  it("looks up an indented line and falls back to a block-comment opener", (t) => {
     const buffer = new TextBuffer({ text: "\n\n    value" });
-    const getCommentDelimitersForBufferPosition = jasmine
-      .createSpy("getCommentDelimitersForBufferPosition")
-      .and.returnValue({ block: ["/* ", " */"] });
+    const getCommentDelimitersForBufferPosition = t.mock.fn(
+      (
+        (value) => () =>
+          value
+      )({ block: ["/* ", " */"] }),
+    );
     const fakeEditor = {
       getCursorBufferPosition: () => ({ row: 2, column: 11 }),
       getBuffer: () => buffer,
@@ -183,8 +197,13 @@ describe("cell navigation", () => {
     };
 
     try {
-      expect(getCommentStartString(fakeEditor)).toBe("/*");
-      expect(getCommentDelimitersForBufferPosition).toHaveBeenCalledWith([2, 4]);
+      assert.equal(getCommentStartString(fakeEditor), "/*");
+      assert.ok(
+        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+          getCommentDelimitersForBufferPosition.mock.calls,
+          [[2, 4]],
+        ),
+      );
     } finally {
       buffer.destroy();
     }

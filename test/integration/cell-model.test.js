@@ -1,13 +1,15 @@
+const { describe, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const path = require("path");
 const { Point, Range } = require("lumine");
-const cells = require("../lib/cells");
-const legacy = require("../lib/legacy-cells");
+const cells = require("../../lib/cells");
+const legacy = require("../../lib/legacy-cells");
 
 describe("settled typed cell descriptors", () => {
   let editor, registration;
   const open = async (text, grammar = "language-python", file = "cell-model.py") => {
     await lumine.packages.activatePackage(
-      grammar === "language-ipython" ? path.resolve(__dirname, "..", "..", grammar) : grammar,
+      grammar === "language-ipython" ? path.resolve(__dirname, "../../..", grammar) : grammar,
     );
     editor = await lumine.workspace.open(file);
     editor.setText(text);
@@ -23,24 +25,33 @@ describe("settled typed cell descriptors", () => {
   it("consumes a complete percent run and metadata before titles", async () => {
     await open("# %% Top\na = 1\n# %%% [md] Child\n# text\n# %%%% [raw] Raw title\n# bytes");
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors.map((cell) => cell.cellType)).toEqual(["code", "markdown", "raw"]);
-    expect(descriptors.map((cell) => cell.source)).toEqual(["a = 1", "text", "bytes"]);
+    assert.deepEqual(
+      descriptors.map((cell) => cell.cellType),
+      ["code", "markdown", "raw"],
+    );
+    assert.deepEqual(
+      descriptors.map((cell) => cell.source),
+      ["a = 1", "text", "bytes"],
+    );
     const index = cells.getMarkerIndex(editor);
-    expect(
+    assert.deepEqual(
       index.markers.map(({ start, end }) => editor.getTextInBufferRange([start, end])),
-    ).toEqual(["# %%", "# %%% [md]", "# %%%% [raw]"]);
-    expect(cells.getBreakpoints(editor).map((position) => position.row)).toEqual([0, 2, 4, 5]);
+      ["# %%", "# %%% [md]", "# %%%% [raw]"],
+    );
+    assert.deepEqual(
+      cells.getBreakpoints(editor).map((position) => position.row),
+      [0, 2, 4, 5],
+    );
   });
 
   it("accepts legacy bare Markdown without stealing ordinary titles", async () => {
     await open(
       "# %% md Short title\n# first\n# %% markdown Long title\n# second\n# %% markdownish notes\nvalue = 1",
     );
-    expect((await cells.getCellDescriptors(editor)).map((cell) => cell.cellType)).toEqual([
-      "markdown",
-      "markdown",
-      "code",
-    ]);
+    assert.deepEqual(
+      (await cells.getCellDescriptors(editor)).map((cell) => cell.cellType),
+      ["markdown", "markdown", "code"],
+    );
   });
 
   it("keeps bare IPython type words as titles and accepts explicit code metadata", async () => {
@@ -50,16 +61,17 @@ describe("settled typed cell descriptors", () => {
       "cell-model.ipy",
     );
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors.map((cell) => cell.cellType)).toEqual(["code", "code", "code", "code"]);
-    expect(descriptors.map((cell) => cell.source)).toEqual([
-      "value = 1",
-      "value = 2",
-      "value = 3",
-      "value = 4\n",
-    ]);
+    assert.deepEqual(
+      descriptors.map((cell) => cell.cellType),
+      ["code", "code", "code", "code"],
+    );
+    assert.deepEqual(
+      descriptors.map((cell) => cell.source),
+      ["value = 1", "value = 2", "value = 3", "value = 4\n"],
+    );
   });
 
-  it("indexes compact headers and every existing Python navigation flag as cell structure", async () => {
+  it("indexes compact headers and every existing Python navigation flag as cell structure", async (t) => {
     const prefixes = [
       "#%%",
       "#%%$#",
@@ -91,32 +103,43 @@ describe("settled typed cell descriptors", () => {
       "language-ipython",
       "navigation-flags.ipy",
     );
-    const scans = spyOn(editor.getBuffer(), "scan").and.callThrough();
+    const scans = t.mock.method(editor.getBuffer(), "scan");
     const descriptors = await cells.getCellDescriptors(editor);
     const index = cells.getMarkerIndex(editor);
-    expect(descriptors.length).toBe(headers.length);
-    expect(descriptors.map((cell) => cell.cellType)).toEqual(headers.map(() => "code"));
-    expect(descriptors.map((cell) => cell.source)).toEqual(bodies);
-    expect(descriptors.map((cell) => cell.range.start.row)).toEqual(
+    assert.equal(descriptors.length, headers.length);
+    assert.deepEqual(
+      descriptors.map((cell) => cell.cellType),
+      headers.map(() => "code"),
+    );
+    assert.deepEqual(
+      descriptors.map((cell) => cell.source),
+      bodies,
+    );
+    assert.deepEqual(
+      descriptors.map((cell) => cell.range.start.row),
       headers.map((_header, item) => item * 4 + 1),
     );
-    expect(index.markers.map((marker) => marker.start.row)).toEqual(
+    assert.deepEqual(
+      index.markers.map((marker) => marker.start.row),
       headers.map((_header, item) => item * 4),
     );
-    expect(
+    assert.deepEqual(
       index.markers.map((marker) => editor.getTextInBufferRange([marker.start, marker.end])),
-    ).toEqual(headers);
+      headers,
+    );
     const blocks = await cells.getExecutionBlocks(editor);
-    expect(blocks).toEqual(
+    assert.deepEqual(
+      blocks,
       bodies.map((code, item) => ({ code, row: item * 4 + 3, cellType: "code" })),
     );
-    expect(
+    assert.deepEqual(
       await cells.getCellDescriptors(editor, [
         [8, 4],
         [8, 4],
       ]),
-    ).toEqual([descriptors[2]]);
-    expect(scans).not.toHaveBeenCalled();
+      [descriptors[2]],
+    );
+    assert.equal(scans.mock.callCount(), 0);
   });
 
   it("reads code wrappers, an implicit prelude and a wrapped magic from the scaffold", async () => {
@@ -139,42 +162,33 @@ describe("settled typed cell descriptors", () => {
     );
     await editor.whenGrammarSettled();
     const root = await editor.analyzeSyntax(
-      require.resolve("./helpers/syntax-inspection"),
+      require.resolve("../helpers/syntax-inspection"),
       "structure",
     );
-    expect(root.children.map((node) => node.type)).toEqual([
-      "code_cell",
-      "code_cell",
-      "code_cell",
-      "markdown_cell",
-      "raw_cell",
-    ]);
-    expect(root.children[0].marker).toBe(false);
-    expect(root.children[0].bodyType).toBe("python_cell_body");
-    expect(root.children[2].bodyType).toBe("cell_magic");
+    assert.deepEqual(
+      root.children.map((node) => node.type),
+      ["code_cell", "code_cell", "code_cell", "markdown_cell", "raw_cell"],
+    );
+    assert.equal(root.children[0].marker, false);
+    assert.equal(root.children[0].bodyType, "python_cell_body");
+    assert.equal(root.children[2].bodyType, "cell_magic");
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors.map((cell) => cell.cellType)).toEqual([
-      "code",
-      "code",
-      "code",
-      "markdown",
-      "raw",
-    ]);
-    expect(descriptors.map((cell) => cell.source)).toEqual([
-      "before = 1",
-      "value = 2",
-      "%%time -n 3\nanswer = 42",
-      "# Heading",
-      "raw data\n",
-    ]);
+    assert.deepEqual(
+      descriptors.map((cell) => cell.cellType),
+      ["code", "code", "code", "markdown", "raw"],
+    );
+    assert.deepEqual(
+      descriptors.map((cell) => cell.source),
+      ["before = 1", "value = 2", "%%time -n 3\nanswer = 42", "# Heading", "raw data\n"],
+    );
     const blocks = await cells.getExecutionBlocks(editor, [
       [5, 0],
       [5, 11],
     ]);
-    expect(blocks).toEqual([{ code: "%%time -n 3\nanswer = 42", row: 5, cellType: "code" }]);
+    assert.deepEqual(blocks, [{ code: "%%time -n 3\nanswer = 42", row: 5, cellType: "code" }]);
   });
 
-  it("shares one root index without traversing combined native Python or opaque bodies", async () => {
+  it("shares one root index without traversing combined native Python or opaque bodies", async (t) => {
     await lumine.packages.activatePackage("language-python");
     await open(
       [
@@ -194,38 +208,48 @@ describe("settled typed cell descriptors", () => {
     );
     await editor.whenGrammarSettled();
     const structure = await editor.analyzeSyntax(
-      require.resolve("./helpers/syntax-inspection"),
+      require.resolve("../helpers/syntax-inspection"),
       "structure",
     );
-    expect(structure.layers.filter((scope) => scope === "source.python").length).toBe(1);
-    const builds = spyOn(editor.getBuffer(), "analyzeSyntax").and.callThrough();
-    const scans = spyOn(editor.getBuffer(), "scan").and.callThrough();
+    assert.equal(structure.layers.filter((scope) => scope === "source.python").length, 1);
+    const builds = t.mock.method(editor.getBuffer(), "analyzeSyntax");
+    const scans = t.mock.method(editor.getBuffer(), "scan");
     const results = await Promise.all(
       Array.from({ length: 20 }, () => cells.getCellDescriptors(editor)),
     );
-    expect(results.every((items) => items.length === 4)).toBe(true);
+    assert.equal(
+      results.every((items) => items.length === 4),
+      true,
+    );
     const proof = await editor.analyzeSyntax(
-      require.resolve("./helpers/syntax-inspection"),
+      require.resolve("../helpers/syntax-inspection"),
       "indexTraversal",
     );
-    expect(proof.walks).toBe(1);
-    expect(proof.descents).toBe(1);
-    expect(proof.siblings).toBe(proof.children);
-    expect(builds).toHaveBeenCalledTimes(1);
-    expect(scans).not.toHaveBeenCalled();
+    assert.equal(proof.walks, 1);
+    assert.equal(proof.descents, 1);
+    assert.equal(proof.siblings, proof.children);
+    assert.equal(builds.mock.callCount(), 1);
+    assert.equal(scans.mock.callCount(), 0);
     const index = cells.getMarkerIndex(editor);
-    expect(index.magics.map((magic) => magic.start.row)).toEqual([7]);
-    expect(results[0][2].source).toBe("%%bash fake\n# Heading");
-    expect(cells.getBreakpoints(editor).map((position) => position.row)).toEqual([1, 3, 6, 9]);
-    expect(
+    assert.deepEqual(
+      index.magics.map((magic) => magic.start.row),
+      [7],
+    );
+    assert.equal(results[0][2].source, "%%bash fake\n# Heading");
+    assert.deepEqual(
+      cells.getBreakpoints(editor).map((position) => position.row),
+      [1, 3, 6, 9],
+    );
+    assert.equal(
       (
         await cells.getExecutionBlocks(editor, [
           [8, 0],
           [8, 9],
         ])
       )[0].code,
-    ).toBe("%%capture --no-stderr\nvalue = 2");
-    expect(builds).toHaveBeenCalledTimes(1);
+      "%%capture --no-stderr\nvalue = 2",
+    );
+    assert.equal(builds.mock.callCount(), 1);
   });
 
   it("preserves typed structure and body ranges around an incomplete Python statement", async () => {
@@ -235,12 +259,15 @@ describe("settled typed cell descriptors", () => {
       "cell-model.ipy",
     );
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors.map((cell) => [cell.cellType, cell.source, cell.range.start.row])).toEqual([
-      ["code", "good = 1", 1],
-      ["markdown", "# Heading", 3],
-      ["raw", "raw <bytes>", 5],
-      ["code", "value =\n", 7],
-    ]);
+    assert.deepEqual(
+      descriptors.map((cell) => [cell.cellType, cell.source, cell.range.start.row]),
+      [
+        ["code", "good = 1", 1],
+        ["markdown", "# Heading", 3],
+        ["raw", "raw <bytes>", 5],
+        ["code", "value =\n", 7],
+      ],
+    );
   });
 
   it("recovers typed cells following an incomplete top-level assignment", async () => {
@@ -250,24 +277,27 @@ describe("settled typed cell descriptors", () => {
       "cell-model.ipy",
     );
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors.map((cell) => [cell.cellType, cell.source, cell.range.start.row])).toEqual([
-      ["code", "value =", 1],
-      ["markdown", "# Heading", 3],
-      ["raw", "raw <bytes>", 5],
-      ["code", "good = 1\n", 7],
-    ]);
+    assert.deepEqual(
+      descriptors.map((cell) => [cell.cellType, cell.source, cell.range.start.row]),
+      [
+        ["code", "value =", 1],
+        ["markdown", "# Heading", 3],
+        ["raw", "raw <bytes>", 5],
+        ["code", "good = 1\n", 7],
+      ],
+    );
   });
 
-  it("shares one scan for concurrent readers and invalidates synchronously on edits", async () => {
+  it("shares one scan for concurrent readers and invalidates synchronously on edits", async (t) => {
     await open("# %%\na = 1\n# %% [markdown]\n# text");
     const builds = editor.getBuffer().getLanguageMode().asynchronousSyntax
-      ? spyOn(editor.getBuffer(), "analyzeSyntax").and.callThrough()
-      : spyOn(legacy, "collect").and.callThrough();
+      ? t.mock.method(editor.getBuffer(), "analyzeSyntax")
+      : t.mock.method(legacy, "collect");
     await Promise.all(
       Array.from({ length: 20 }, () => cells.getCellDescriptors(editor, new Range([1, 0], [1, 0]))),
     );
     cells.getBreakpoints(editor);
-    expect(builds.calls.count()).toBe(1);
+    assert.equal(builds.mock.callCount(), 1);
     editor.getBuffer().setTextInRange(
       [
         [0, 0],
@@ -276,26 +306,36 @@ describe("settled typed cell descriptors", () => {
       "# %% [raw]",
     );
     const descriptor = (await cells.getCellDescriptors(editor, new Range([1, 0], [1, 0])))[0];
-    expect(descriptor.cellType).toBe("raw");
-    expect(builds.calls.count()).toBe(2);
+    assert.equal(descriptor.cellType, "raw");
+    assert.equal(builds.mock.callCount(), 2);
   });
 
-  it("finishes a shared index for a surviving split when its first reader closes", async () => {
+  it("finishes a shared index for a surviving split when its first reader closes", async (t) => {
     await open("# %% First\na = 1\n# %% Second\nb = 2");
     const other = editor.copy();
     let release;
-    spyOn(editor, "whenGrammarSettled").and.returnValue(
-      new Promise((resolve) => {
-        release = resolve;
-      }),
+    t.mock.method(
+      editor,
+      "whenGrammarSettled",
+      (
+        (value) => () =>
+          value
+      )(
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+      ),
     );
     try {
       const first = cells.getCellDescriptors(editor);
       const second = cells.getCellDescriptors(other);
       editor.destroy();
       release(false);
-      expect(await first).toEqual([]);
-      expect((await second).map((cell) => cell.source)).toEqual(["a = 1", "b = 2"]);
+      assert.deepEqual(await first, []);
+      assert.deepEqual(
+        (await second).map((cell) => cell.source),
+        ["a = 1", "b = 2"],
+      );
     } finally {
       other.destroy();
     }
@@ -307,28 +347,37 @@ describe("settled typed cell descriptors", () => {
       [1, 2],
       [5, 5],
     ]);
-    expect(blocks.map((block) => block.cellType)).toEqual(["code", "markdown", "raw"]);
-    expect(blocks.map((block) => block.code)).toEqual(["= 1", "text", "byt"]);
+    assert.deepEqual(
+      blocks.map((block) => block.cellType),
+      ["code", "markdown", "raw"],
+    );
+    assert.deepEqual(
+      blocks.map((block) => block.code),
+      ["= 1", "text", "byt"],
+    );
   });
 
-  it("reads literal IPython types from the root tree without a regex scan", async () => {
+  it("reads literal IPython types from the root tree without a regex scan", async (t) => {
     await open(
       '# %%\nvalue = """\n# %% [raw]\ninside string\n"""\n# %% [markdown]\n# Heading\n  indented\n# %% [raw]\nraw <bytes>',
       "language-ipython",
       "cell-model.ipy",
     );
-    const scans = spyOn(editor.getBuffer(), "scan").and.callThrough();
+    const scans = t.mock.method(editor.getBuffer(), "scan");
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors.map((cell) => cell.cellType)).toEqual(["code", "markdown", "raw"]);
-    expect(descriptors[0].source).toContain("# %% [raw]\ninside string");
-    expect(descriptors[1].source).toBe("# Heading\n  indented");
-    expect(descriptors[2].source).toBe("raw <bytes>");
-    expect(scans).not.toHaveBeenCalled();
+    assert.deepEqual(
+      descriptors.map((cell) => cell.cellType),
+      ["code", "markdown", "raw"],
+    );
+    assert.ok(descriptors[0].source.includes("# %% [raw]\ninside string"));
+    assert.equal(descriptors[1].source, "# Heading\n  indented");
+    assert.equal(descriptors[2].source, "raw <bytes>");
+    assert.equal(scans.mock.callCount(), 0);
     const onHeader = await cells.getCellDescriptors(editor, [
       [5, 0],
       [5, 0],
     ]);
-    expect(onHeader[0]).toEqual(descriptors[1]);
+    assert.deepEqual(onHeader[0], descriptors[1]);
   });
 
   it("never serves stale IPython geometry while a new transaction is pending", async () => {
@@ -341,11 +390,11 @@ describe("settled typed cell descriptors", () => {
       ],
       "# %% [raw]",
     );
-    expect(cells.getCell(editor, new Point(1, 0))).toBeNull();
-    expect(cells.getBreakpoints(editor)).toEqual([]);
+    assert.equal(cells.getCell(editor, new Point(1, 0)), null);
+    assert.deepEqual(cells.getBreakpoints(editor), []);
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors[0].cellType).toBe("raw");
-    expect(cells.getCell(editor, new Point(1, 0))).not.toBeNull();
+    assert.equal(descriptors[0].cellType, "raw");
+    assert.notEqual(cells.getCell(editor, new Point(1, 0)), null);
   });
 
   it("preserves empty explicit cells and source newlines separately from separators", async () => {
@@ -355,11 +404,14 @@ describe("settled typed cell descriptors", () => {
       "cell-model.ipy",
     );
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors.map((cell) => cell.source)).toEqual(["line\n", "", "last\n"]);
-    expect((await cells.getExecutionBlocks(editor)).map((block) => block.cellType)).toEqual([
-      "code",
-      "raw",
-    ]);
+    assert.deepEqual(
+      descriptors.map((cell) => cell.source),
+      ["line\n", "", "last\n"],
+    );
+    assert.deepEqual(
+      (await cells.getExecutionBlocks(editor)).map((block) => block.cellType),
+      ["code", "raw"],
+    );
   });
 
   it("prepends complete magic headers for selections and expands an empty magic selection", async () => {
@@ -372,14 +424,14 @@ describe("settled typed cell descriptors", () => {
       [3, 0],
       [3, 6],
     ]);
-    expect(selected).toEqual([
+    assert.deepEqual(selected, [
       { code: "%%writefile -a notes.txt\nsecond", row: 3, cellType: "code" },
     ]);
     const current = await cells.getExecutionBlocks(editor, [
       [3, 2],
       [3, 2],
     ]);
-    expect(current[0].code).toBe("%%writefile -a notes.txt\nfirst\nsecond\n");
+    assert.equal(current[0].code, "%%writefile -a notes.txt\nfirst\nsecond\n");
   });
 
   it("treats fragment marker comments as code and preserves a first magic header", async () => {
@@ -389,71 +441,75 @@ describe("settled typed cell descriptors", () => {
     editor.setText("\n%%time -n 3\n# %% [markdown]\nvalue = 1");
     lumine.grammars.assignLanguageMode(editor.getBuffer(), "source.python");
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors.length).toBe(1);
-    expect(descriptors[0].cellType).toBe("code");
-    expect(cells.getBreakpoints(editor)).toEqual([editor.getBuffer().getEndPosition()]);
+    assert.equal(descriptors.length, 1);
+    assert.equal(descriptors[0].cellType, "code");
+    assert.deepEqual(cells.getBreakpoints(editor), [editor.getBuffer().getEndPosition()]);
     const blocks = await cells.getExecutionBlocks(editor, [
       [3, 0],
       [3, 9],
     ]);
-    expect(blocks[0].code).toBe("%%time -n 3\nvalue = 1");
+    assert.equal(blocks[0].code, "%%time -n 3\nvalue = 1");
   });
 
-  it("reconstructs partial magic headers and reads only the selected physical body", async () => {
+  it("reconstructs partial magic headers and reads only the selected physical body", async (t) => {
     await open("# %%\n%%bash -e\nfirst\nsecond\n", "language-ipython", "cell-model.ipy");
     const header = await cells.getExecutionBlocks(editor, [
       [1, 2],
       [1, 6],
     ]);
-    expect(header[0].code).toBe("%%bash -e\n");
-    const reads = spyOn(editor, "getTextInBufferRange").and.callThrough();
+    assert.equal(header[0].code, "%%bash -e\n");
+    const reads = t.mock.method(editor, "getTextInBufferRange");
     const selected = await cells.getExecutionBlocks(editor, [
       [1, 4],
       [3, 2],
     ]);
-    expect(selected[0].code).toBe("%%bash -e\nfirst\nse");
-    expect(reads.calls.count()).toBe(2);
-    expect((await cells.getExecutionBlocks(editor))[0].code).toBe("%%bash -e\nfirst\nsecond\n");
+    assert.equal(selected[0].code, "%%bash -e\nfirst\nse");
+    assert.equal(reads.mock.callCount(), 2);
+    assert.equal((await cells.getExecutionBlocks(editor))[0].code, "%%bash -e\nfirst\nsecond\n");
   });
 
   it("keeps leading blank rows and trailing comments inside the logical Python magic", async () => {
     await open("# %%\n%%time\n\n\nvalue = 1\n# trailing\n", "language-ipython", "cell-model.ipy");
-    expect(
+    assert.equal(
       (
         await cells.getExecutionBlocks(editor, [
           [2, 0],
           [4, 0],
         ])
       )[0].code,
-    ).toBe("%%time\n\n\n");
-    expect(
+      "%%time\n\n\n",
+    );
+    assert.equal(
       (
         await cells.getExecutionBlocks(editor, [
           [5, 0],
           [6, 0],
         ])
       )[0].code,
-    ).toBe("%%time\n# trailing\n");
-    expect(
+      "%%time\n# trailing\n",
+    );
+    assert.equal(
       (
         await cells.getExecutionBlocks(editor, [
           [5, 4],
           [5, 4],
         ])
       )[0].code,
-    ).toBe("%%time\n\n\nvalue = 1\n# trailing\n");
+      "%%time\n\n\nvalue = 1\n# trailing\n",
+    );
   });
 
   it("prepares a comment-only Python magic body with its complete header", async () => {
     await open("# %%\n%%time\n# only comment\n", "language-ipython", "cell-model.ipy");
-    expect(
+    assert.equal(
       (
         await cells.getExecutionBlocks(editor, [
           [2, 0],
           [3, 0],
         ])
       )[0].code,
-    ).toBe("%%time\n# only comment\n");
+      "%%time\n# only comment\n",
+    );
   });
 
   it("preserves the complete shell-magic header when a fragment body is selected", async () => {
@@ -466,7 +522,7 @@ describe("settled typed cell descriptors", () => {
       [3, 0],
       [3, 6],
     ]);
-    expect(blocks).toEqual([{ code: "%%! --flag\nsecond", row: 3, cellType: "code" }]);
+    assert.deepEqual(blocks, [{ code: "%%! --flag\nsecond", row: 3, cellType: "code" }]);
   });
 
   it("runs a header-only fragment at EOF without inventing a body or a newline", async () => {
@@ -476,41 +532,39 @@ describe("settled typed cell descriptors", () => {
     editor.setText("%%time -n 3");
     lumine.grammars.assignLanguageMode(editor.getBuffer(), "source.python");
     const end = editor.getBuffer().getEndPosition();
-    expect(await cells.getExecutionBlocks(editor, [[0, 0], end])).toEqual([
+    assert.deepEqual(await cells.getExecutionBlocks(editor, [[0, 0], end]), [
       { code: "%%time -n 3", row: 0, cellType: "code" },
     ]);
-    expect(await cells.getExecutionBlocks(editor, [end, end])).toEqual([
+    assert.deepEqual(await cells.getExecutionBlocks(editor, [end, end]), [
       { code: "%%time -n 3", row: 0, cellType: "code" },
     ]);
   });
 
-  it("classifies without copying body text and keeps lazy source on its original revision", async () => {
+  it("classifies without copying body text and keeps lazy source on its original revision", async (t) => {
     await open("# %% [markdown]\n# Original heading\n", "language-ipython", "cell-model.ipy");
-    const reads = spyOn(editor, "getTextInBufferRange").and.callThrough();
-    const wholeRead = spyOn(editor.getBuffer(), "getText").and.throwError(
-      "eager descriptor string",
-    );
+    const reads = t.mock.method(editor, "getTextInBufferRange");
+    const wholeRead = t.mock.method(editor.getBuffer(), "getText", () => {
+      throw new Error("eager descriptor string");
+    });
     const descriptor = (
       await cells.getCellDescriptors(editor, [
         [1, 0],
         [1, 0],
       ])
     )[0];
-    expect(descriptor.cellType).toBe("markdown");
-    expect(Object.getOwnPropertyDescriptor(descriptor, "source").get).toEqual(
-      jasmine.any(Function),
-    );
-    expect(reads).not.toHaveBeenCalled();
-    expect(wholeRead).not.toHaveBeenCalled();
-    wholeRead.and.callThrough();
+    assert.equal(descriptor.cellType, "markdown");
+    assert.equal(typeof Object.getOwnPropertyDescriptor(descriptor, "source").get, "function");
+    assert.equal(reads.mock.callCount(), 0);
+    assert.equal(wholeRead.mock.callCount(), 0);
+    wholeRead.mock.restore();
     editor.setText("# %% [raw]\nNew bytes\n");
     const fresh = (await cells.getCellDescriptors(editor))[0];
-    expect(fresh.cellType).toBe("raw");
-    expect(descriptor.source).toBe("# Original heading\n");
-    expect(fresh.source).toBe("New bytes\n");
-    expect(reads).not.toHaveBeenCalled();
-    expect(fresh.source).toBe("New bytes\n");
-    expect(reads).not.toHaveBeenCalled();
+    assert.equal(fresh.cellType, "raw");
+    assert.equal(descriptor.source, "# Original heading\n");
+    assert.equal(fresh.source, "New bytes\n");
+    assert.equal(reads.mock.callCount(), 0);
+    assert.equal(fresh.source, "New bytes\n");
+    assert.equal(reads.mock.callCount(), 0);
   });
 
   it("retains exact literal line endings when a lazy descriptor outlives its revision", async () => {
@@ -519,9 +573,9 @@ describe("settled typed cell descriptors", () => {
     const descriptor = (await cells.getCellDescriptors(editor))[0];
     editor.setText("# %% [raw]\nreplacement\n");
     const replacement = (await cells.getCellDescriptors(editor))[0];
-    expect(descriptor.cellType).toBe("markdown");
-    expect(descriptor.source).toBe(source);
-    expect(replacement.source).toBe("replacement\n");
+    assert.equal(descriptor.cellType, "markdown");
+    assert.equal(descriptor.source, source);
+    assert.equal(replacement.source, "replacement\n");
   });
 
   it("normalizes execution line endings while retaining magic arguments and physical result rows", async () => {
@@ -532,39 +586,42 @@ describe("settled typed cell descriptors", () => {
       "cell-model.ipy",
     );
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors[0].source).toBe(magicSource);
+    assert.equal(descriptors[0].source, magicSource);
     const blocks = await cells.getExecutionBlocks(editor);
-    expect(blocks).toEqual([
+    assert.deepEqual(blocks, [
       { code: "%%writefile -a notes.txt\nfirst\nmiddle\nsecond\n", row: 3, cellType: "code" },
       { code: "later = 1", row: 6, cellType: "code" },
     ]);
-    expect(
+    assert.deepEqual(
       await cells.getExecutionBlocks(editor, [
         [2, 0],
         [3, 0],
       ]),
-    ).toEqual([{ code: "%%writefile -a notes.txt\nfirst\nmiddle\n", row: 2, cellType: "code" }]);
-    expect(
+      [{ code: "%%writefile -a notes.txt\nfirst\nmiddle\n", row: 2, cellType: "code" }],
+    );
+    assert.deepEqual(
       await cells.getExecutionBlocks(editor, [
         [1, 2],
         [1, 6],
       ]),
-    ).toEqual([{ code: "%%writefile -a notes.txt\n", row: 1, cellType: "code" }]);
-    expect(
+      [{ code: "%%writefile -a notes.txt\n", row: 1, cellType: "code" }],
+    );
+    assert.deepEqual(
       await cells.getExecutionBlocks(editor, [
         [3, 1],
         [3, 1],
       ]),
-    ).toEqual([blocks[0]]);
+      [blocks[0]],
+    );
   });
 
-  it("retries a cooperative traversal when an edit wins during its yield", async () => {
+  it("retries a cooperative traversal when an edit wins during its yield", async (t) => {
     await open(
       Array.from({ length: 600 }, (_, index) => "# %%\nvalue = " + index).join("\n"),
       "language-ipython",
       "cell-model.ipy",
     );
-    const ready = jasmine.createSpy("ready");
+    const ready = t.mock.fn();
     const subscription = cells.onDidUpdate(({ editor: changed }) => {
       if (changed === editor) ready();
     });
@@ -580,15 +637,15 @@ describe("settled typed cell descriptors", () => {
         ),
       );
       const descriptors = await pending;
-      expect(descriptors.length).toBe(600);
-      expect(descriptors[0].cellType).toBe("raw");
-      expect(ready).toHaveBeenCalledTimes(1);
+      assert.equal(descriptors.length, 600);
+      assert.equal(descriptors[0].cellType, "raw");
+      assert.equal(ready.mock.callCount(), 1);
     } finally {
       subscription.dispose();
     }
   });
 
-  it("cancels specified ranges if an edit shifts another cell into their coordinates", async () => {
+  it("cancels specified ranges if an edit shifts another cell into their coordinates", async (t) => {
     await open(
       "# %% Harmless\nharmless()\n# %% Code\ndangerous()\n",
       "language-ipython",
@@ -600,7 +657,7 @@ describe("settled typed cell descriptors", () => {
     const deferred = new Promise((resolve) => {
       resume = resolve;
     });
-    spyOn(mode, "atTransactionEnd").and.returnValue(deferred);
+    t.mock.method(mode, "atTransactionEnd", () => deferred);
     const selected = [
       [1, 0],
       [2, 0],
@@ -612,10 +669,11 @@ describe("settled typed cell descriptors", () => {
       [2, 0],
     ]);
     resume(await settle());
-    expect(await pendingBlocks).toEqual([]);
-    expect(await pendingDescriptors).toEqual([]);
-    expect((await cells.getExecutionBlocks(editor)).map((block) => block.code)).toEqual([
-      "dangerous()\n",
-    ]);
+    assert.deepEqual(await pendingBlocks, []);
+    assert.deepEqual(await pendingDescriptors, []);
+    assert.deepEqual(
+      (await cells.getExecutionBlocks(editor)).map((block) => block.code),
+      ["dangerous()\n"],
+    );
   });
 });

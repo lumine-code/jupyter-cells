@@ -1,3 +1,5 @@
+const { describe, beforeEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 
@@ -7,7 +9,7 @@ const path = require("path");
 // has to stay well-formed, and it has to keep covering every setting the
 // source actually reads.
 describe("jupyter-cells configSchema", () => {
-  const packageRoot = path.resolve(__dirname, "..");
+  const packageRoot = path.resolve(__dirname, "../..");
   let configSchema;
 
   beforeEach(() => {
@@ -17,22 +19,22 @@ describe("jupyter-cells configSchema", () => {
   });
 
   it("is declared in package.json", () => {
-    expect(configSchema).toBeDefined();
-    expect(Object.keys(configSchema).length).toBeGreaterThan(0);
+    assert.notEqual(configSchema, undefined);
+    assert.ok(Object.keys(configSchema).length > 0);
   });
 
   it("is not also exported from main.js", () => {
     // Two sources of truth would silently diverge; package.json is the one the
     // editor reads before activation.
-    const main = require("../lib/main");
-    expect(main.config).toBeUndefined();
+    const main = require("../../lib/main");
+    assert.equal(main.config, undefined);
   });
 
   it("gives every setting a type, a title, and a description", () => {
     for (const [key, entry] of Object.entries(configSchema)) {
-      expect(entry.type).toBeDefined(`${key} is missing a type`);
-      expect(entry.title).toBeDefined(`${key} is missing a title`);
-      expect(entry.description).toBeDefined(`${key} is missing a description`);
+      assert.notEqual(entry.type, undefined, `${key} is missing a type`);
+      assert.notEqual(entry.title, undefined, `${key} is missing a title`);
+      assert.notEqual(entry.description, undefined, `${key} is missing a description`);
     }
   });
 
@@ -48,13 +50,14 @@ describe("jupyter-cells configSchema", () => {
 
     for (const [key, entry] of Object.entries(configSchema)) {
       if (entry.properties) continue;
-      expect(entry.default).toBeDefined(`${key} is missing a default`);
-      expect(matches[entry.type](entry.default)).toBe(
+      assert.notEqual(entry.default, undefined, `${key} is missing a default`);
+      assert.equal(
+        matches[entry.type](entry.default),
         true,
         `${key} default ${JSON.stringify(entry.default)} is not a ${entry.type}`,
       );
       const keys = Object.keys(entry);
-      expect(keys[keys.length - 1]).toBe("default", `${key} does not end with its default`);
+      assert.equal(keys[keys.length - 1], "default", `${key} does not end with its default`);
     }
   });
 
@@ -62,7 +65,7 @@ describe("jupyter-cells configSchema", () => {
     // Lumine lays the settings out on its own; an `order` key here would only
     // go stale as entries come and go.
     for (const [key, entry] of Object.entries(configSchema)) {
-      expect(entry.order).toBeUndefined(`${key} still declares an order`);
+      assert.equal(entry.order, undefined, `${key} still declares an order`);
     }
   });
 
@@ -86,8 +89,8 @@ describe("jupyter-cells configSchema", () => {
     };
     walk(path.join(packageRoot, "lib"));
 
-    expect(read.size).toBeGreaterThan(0);
+    assert.ok(read.size > 0);
     const undeclared = [...read].filter((key) => !configSchema[key]);
-    expect(undeclared).toEqual([]);
+    assert.deepEqual(undeclared, []);
   });
 });

@@ -1,17 +1,34 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const { TextEditor } = require("lumine");
-const cells = require("../lib/cells");
-const CellMarkers = require("../lib/cell-markers");
+const cells = require("../../lib/cells");
+const CellMarkers = require("../../lib/cell-markers");
 
 describe("Cell indexes after syntax failures", () => {
   let editor, error;
-  beforeEach(() => {
+  beforeEach((t) => {
     editor = new TextEditor();
-    spyOn(editor, "getGrammar").and.returnValue({ scopeName: "source.python" });
+    t.mock.method(
+      editor,
+      "getGrammar",
+      (
+        (value) => () =>
+          value
+      )({ scopeName: "source.python" }),
+    );
     editor.setText("# %%\nvalue = 1\n");
     editor.getBuffer().getLanguageMode().asynchronousSyntax = true;
     error = new Error("Parser unavailable");
-    spyOn(editor, "whenGrammarSettled").and.rejectWith(error);
-    spyOn(console, "error");
+    t.mock.method(
+      editor,
+      "whenGrammarSettled",
+      (
+        (error) => () =>
+          Promise.reject(error)
+      )(error),
+    );
+    t.mock.method(console, "error", () => {});
   });
   afterEach(() => {
     editor.destroy();
@@ -19,23 +36,23 @@ describe("Cell indexes after syntax failures", () => {
   });
   const flush = () => new Promise((resolve) => setImmediate(resolve));
   it("handles a background index failure and does not retry it until the document changes", async () => {
-    expect(cells.getCells(editor)).toEqual([]);
+    assert.deepEqual(cells.getCells(editor), []);
     await flush();
-    expect(console.error).toHaveBeenCalledTimes(1);
+    assert.equal(console.error.mock.callCount(), 1);
     cells.getCells(editor);
     await flush();
-    expect(editor.whenGrammarSettled).toHaveBeenCalledTimes(1);
+    assert.equal(editor.whenGrammarSettled.mock.callCount(), 1);
     editor.getBuffer().append("next = 2\n");
     cells.getCells(editor);
     await flush();
-    expect(editor.whenGrammarSettled).toHaveBeenCalledTimes(2);
+    assert.equal(editor.whenGrammarSettled.mock.callCount(), 2);
   });
   it("handles failure of an automatically scheduled marker update", async () => {
     const markers = new CellMarkers();
     try {
       markers.watchEditor(editor);
       await flush();
-      expect(console.error).toHaveBeenCalledTimes(1);
+      assert.equal(console.error.mock.callCount(), 1);
     } finally {
       markers.dispose();
     }
@@ -49,20 +66,31 @@ describe("Cell indexes after syntax failures", () => {
       epoch++;
       cells.getCells(editor);
       await flush();
-      expect(editor.whenGrammarSettled).toHaveBeenCalledTimes(2);
-      await expectAsync(cells.refreshIndex(editor)).toBeRejectedWith(error);
+      assert.equal(editor.whenGrammarSettled.mock.callCount(), 2);
+      await assert.rejects(
+        cells.refreshIndex(editor),
+        (
+          (expected) => (error) =>
+            isDeepStrictEqual(error, expected)
+        )(error),
+      );
     });
   it("does not report a background failure from an editor that has closed", async () => {
     let reject;
-    editor.whenGrammarSettled.and.returnValue(
-      new Promise((_, fail) => {
-        reject = fail;
-      }),
+    editor.whenGrammarSettled.mock.mockImplementation(
+      (
+        (value) => () =>
+          value
+      )(
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+      ),
     );
     cells.getCells(editor);
     editor.destroy();
     reject(error);
     await flush();
-    expect(console.error).not.toHaveBeenCalled();
+    assert.equal(console.error.mock.callCount(), 0);
   });
 });

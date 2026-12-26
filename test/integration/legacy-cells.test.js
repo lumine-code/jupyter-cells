@@ -1,6 +1,8 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const { Point, TextBuffer } = require("lumine");
-const legacy = require("../lib/legacy-cells");
-const syntax = require("../lib/syntax-index");
+const legacy = require("../../lib/legacy-cells");
+const syntax = require("../../lib/syntax-index");
 
 describe("bounded cell marker reads", () => {
   it("finds a split comment opener and a typed marker past the native search limit", async () => {
@@ -36,7 +38,7 @@ describe("bounded cell marker reads", () => {
     const context = {
       getBuffer: () => buffer,
       getCommentStringsForBufferPosition(position) {
-        expect(position).toEqual(new Point(0, start));
+        assert.deepEqual(position, new Point(0, start));
         return { commentDelimiters: { line: "// " } };
       },
       scopeDescriptorForBufferPosition: () => ({ getScopeChain: () => "comment.line" }),
@@ -52,14 +54,14 @@ describe("bounded cell marker reads", () => {
         },
       },
     );
-    expect(markers).toEqual([
+    assert.deepEqual(markers, [
       {
         start: new Point(0, start),
         end: new Point(0, source.length - " Title".length),
         cellType: "markdown",
       },
     ]);
-    expect(largestRead).toBeLessThanOrEqual(32768);
+    assert.ok(largestRead <= 32768);
   });
 
   it("preserves percent comment openers, exported prompt spans and syntax exclusions", () => {
@@ -75,14 +77,15 @@ describe("bounded cell marker reads", () => {
     };
     try {
       const { markers } = legacy.collect(context, "%", false);
-      expect(
+      assert.deepEqual(
         markers.map(({ start, end, cellType }) => [start.row, start.column, end.column, cellType]),
-      ).toEqual([
-        [0, 0, 9, "raw"],
-        [1, 1, gap.length + 11, "markdown"],
-        [2, 1, 6, "code"],
-        [3, 1, 8, "code"],
-      ]);
+        [
+          [0, 0, 9, "raw"],
+          [1, 1, gap.length + 11, "markdown"],
+          [2, 1, 6, "code"],
+          [3, 1, 8, "code"],
+        ],
+      );
     } finally {
       buffer.destroy();
     }
@@ -94,12 +97,15 @@ describe("bounded cell marker reads", () => {
     });
     const context = { getBuffer: () => buffer };
     try {
-      expect(legacy.commentColumn(buffer, new Point(0, 1))).toBe(1);
-      expect(legacy.commentColumn(buffer, new Point(1, 0))).toBe(1);
+      assert.equal(legacy.commentColumn(buffer, new Point(0, 1)), 1);
+      assert.equal(legacy.commentColumn(buffer, new Point(1, 0)), 1);
       const { magics } = legacy.collect(context, "#", true);
-      expect(magics.map(({ start, bodyStart }) => [start.row, bodyStart.row])).toEqual([[1, 2]]);
+      assert.deepEqual(
+        magics.map(({ start, bodyStart }) => [start.row, bodyStart.row]),
+        [[1, 2]],
+      );
       buffer.insert([1, 8197], ".");
-      expect(legacy.collect(context, "#", true).magics).toEqual([]);
+      assert.deepEqual(legacy.collect(context, "#", true).magics, []);
     } finally {
       buffer.destroy();
     }

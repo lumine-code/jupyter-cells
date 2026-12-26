@@ -1,4 +1,11 @@
-const { foldAllButCurrentCell, foldCurrentCell, getCells, refreshIndex } = require("../lib/cells");
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const {
+  foldAllButCurrentCell,
+  foldCurrentCell,
+  getCells,
+  refreshIndex,
+} = require("../../lib/cells");
 
 // Two bugs met here, in the package this code moved from. `foldAllButCurrentCell`
 // dropped the first cell to skip a leading empty range that `getCells` already
@@ -29,23 +36,23 @@ describe("cell folding", () => {
     const before = editor.getSelectedBufferRanges();
 
     await foldAllButCurrentCell(editor);
-    expect(editor.isFoldedAtBufferRow(0)).toBe(false);
-    expect(editor.getSelectedBufferRanges()).toEqual(before);
+    assert.equal(editor.isFoldedAtBufferRow(0), false);
+    assert.deepEqual(editor.getSelectedBufferRanges(), before);
   });
 
   it("folds every other cell, including the first, and restores the selection", async () => {
     // Each cell spans several rows: a one-row range has nothing to fold.
     await openPython("a = 1\nb = 2\n#%%\nc = 3\nd = 4\n#%%\ne = 5\nf = 6\n");
-    expect(getCells(editor).length).toBe(3);
+    assert.equal(getCells(editor).length, 3);
     editor.setCursorBufferPosition([3, 0]);
     const before = editor.getSelectedBufferRanges();
 
     await foldAllButCurrentCell(editor);
 
-    expect(editor.isFoldedAtBufferRow(0)).toBe(true);
-    expect(editor.isFoldedAtBufferRow(6)).toBe(true);
-    expect(editor.isFoldedAtBufferRow(3)).toBe(false);
-    expect(editor.getSelectedBufferRanges()).toEqual(before);
+    assert.equal(editor.isFoldedAtBufferRow(0), true);
+    assert.equal(editor.isFoldedAtBufferRow(6), true);
+    assert.equal(editor.isFoldedAtBufferRow(3), false);
+    assert.deepEqual(editor.getSelectedBufferRanges(), before);
   });
 
   it("folds the cell around the cursor", async () => {
@@ -54,6 +61,6 @@ describe("cell folding", () => {
 
     await foldCurrentCell(editor);
 
-    expect(editor.isFoldedAtBufferRow(3)).toBe(true);
+    assert.equal(editor.isFoldedAtBufferRow(3), true);
   });
 });

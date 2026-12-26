@@ -1,3 +1,6 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -6,15 +9,14 @@ const { CompositeDisposable, Disposable } = require("lumine");
 describe("Notebook import opening context", () => {
   let directory, notebookPath, importer, load, command, releases, previousEditors;
 
-  beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+  beforeEach(async (t) => {
+    globalThis.attachToDOM(lumine.workspace.getElement());
     await lumine.packages.activatePackage("language-python");
     await lumine.packages.activatePackage("language-ipython");
     const pack = await lumine.packages.activatePackage("jupyter-cells");
     importer = require(path.join(pack.path, "lib/import-notebook"));
-    load = spyOn(importer, "_loadNotebook").and.callThrough();
-    command = spyOn(importer, "importNotebook").and.callThrough();
+    load = t.mock.method(importer, "_loadNotebook");
+    command = t.mock.method(importer, "importNotebook");
     releases = [];
     previousEditors = new Set(lumine.workspace.getTextEditors());
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "notebook-import-context-"));
@@ -42,7 +44,7 @@ describe("Notebook import opening context", () => {
   afterEach(async () => {
     for (const release of releases) release();
     await Promise.allSettled(
-      [...command.calls.all(), ...load.calls.all()].map(({ returnValue }) => returnValue),
+      [...command.mock.calls, ...load.mock.calls].map(({ result }) => result),
     );
     for (const editor of lumine.workspace.getTextEditors())
       if (!previousEditors.has(editor)) editor.destroy();
@@ -52,7 +54,7 @@ describe("Notebook import opening context", () => {
     fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
-  function holdRead() {
+  function holdRead(t) {
     let reached, release;
     const started = new Promise((resolve) => {
       reached = resolve;
@@ -62,7 +64,7 @@ describe("Notebook import opening context", () => {
     });
     releases.push(release);
     const read = fs.promises.readFile.bind(fs.promises);
-    spyOn(fs.promises, "readFile").and.callFake(async (filePath, options) => {
+    t.mock.method(fs.promises, "readFile", async (filePath, options) => {
       if (filePath === notebookPath) {
         reached();
         await gate;
@@ -83,14 +85,14 @@ describe("Notebook import opening context", () => {
     return lumine.workspace.open(notebookPath, { opener: "jupyter-cells", pane, signal });
   }
 
-  it("returns the source presented once in the selected detached window", async () => {
+  it("returns the source presented once in the selected detached window", async (t) => {
     const workspace = lumine.workspace;
     const extra = await workspace.openEditorWindow({ show: false });
     const pane = extra.getEditorContainer().getActivePane();
     const opened = [];
     const listener = workspace.onDidOpen(({ item }) => opened.push(item));
     lumine.config.set("jupyter-cells.importNotebookResults", true);
-    const info = spyOn(lumine.notifications, "addInfo");
+    const info = t.mock.method(lumine.notifications, "addInfo", () => {});
     try {
       const editor = await workspace.open(notebookPath, {
         opener: "jupyter-cells",
@@ -98,21 +100,21 @@ describe("Notebook import opening context", () => {
         pane,
         sourceWindow: workspace.getMainWindow(),
       });
-      expect(editor).toBe(pane.getActiveItem());
-      expect(editor.getText()).toContain("answer = 42");
-      expect(opened).toEqual([editor]);
-      expect(info).toHaveBeenCalledTimes(1);
-      expect(info.calls.first().args[1].window).toBe(extra);
+      assert.equal(editor, pane.getActiveItem());
+      assert.ok(editor.getText().includes("answer = 42"));
+      assert.deepEqual(opened, [editor]);
+      assert.equal(info.mock.callCount(), 1);
+      assert.equal(info.mock.calls.at(0).arguments[1].window, extra);
     } finally {
       listener.dispose();
     }
   });
 
-  it("reports a failed detached import to the initiating window", async () => {
+  it("reports a failed detached import to the initiating window", async (t) => {
     const workspace = lumine.workspace;
     const extra = await workspace.openEditorWindow({ show: false });
     const pane = extra.getEditorContainer().getActivePane();
-    const error = spyOn(lumine.notifications, "addError");
+    const error = t.mock.method(lumine.notifications, "addError", () => {});
     fs.writeFileSync(notebookPath, "invalid");
     const editor = await workspace.open(notebookPath, {
       opener: "jupyter-cells",
@@ -120,19 +122,19 @@ describe("Notebook import opening context", () => {
       pane,
       sourceWindow: workspace.getMainWindow(),
     });
-    expect(error).toHaveBeenCalledTimes(1);
-    expect(error.calls.first().args[0]).toBe("Error not a valid notebook");
-    expect(error.calls.first().args[1].window).toBe(workspace.getMainWindow());
-    expect(editor).toBeUndefined();
-    expect(pane.getItems()).toEqual([]);
+    assert.equal(error.mock.callCount(), 1);
+    assert.equal(error.mock.calls.at(0).arguments[0], "Error not a valid notebook");
+    assert.equal(error.mock.calls.at(0).arguments[1].window, workspace.getMainWindow());
+    assert.equal(editor, undefined);
+    assert.deepEqual(pane.getItems(), []);
   });
 
-  it("recognizes the new source buffer without enumerating open editors", async () => {
+  it("recognizes the new source buffer without enumerating open editors", async (t) => {
     const pane = lumine.workspace.getCenter().getActivePane();
-    const scan = spyOn(lumine.workspace, "getTextEditors").and.callThrough();
+    const scan = t.mock.method(lumine.workspace, "getTextEditors");
     await importer._loadNotebook(notebookPath, false, { pane });
-    expect(pane.getActiveItem().getText()).toContain("answer = 42");
-    expect(scan).not.toHaveBeenCalled();
+    assert.ok(pane.getActiveItem().getText().includes("answer = 42"));
+    assert.equal(scan.mock.callCount(), 0);
   });
 
   it("does not overwrite a new source changed by another opening observer", async () => {
@@ -142,19 +144,19 @@ describe("Notebook import opening context", () => {
     });
     try {
       await importer._loadNotebook(notebookPath, false, { pane });
-      expect(pane.getActiveItem().getText()).toBe("local edit");
+      assert.equal(pane.getActiveItem().getText(), "local edit");
     } finally {
       listener.dispose();
     }
   });
 
   for (const changed of [false, true]) {
-    it(`only removes an unclaimed empty import after cancellation${changed ? " and a reverted edit" : ""}`, async () => {
+    it(`only removes an unclaimed empty import after cancellation${changed ? " and a reverted edit" : ""}`, async (t) => {
       const pane = lumine.workspace.getCenter().getActivePane();
       const controller = new AbortController();
       let editor;
       const openEditor = lumine.workspace.open.bind(lumine.workspace);
-      spyOn(lumine.workspace, "open").and.callFake(async (...args) => {
+      t.mock.method(lumine.workspace, "open", async (...args) => {
         editor = await openEditor(...args);
         if (changed) {
           editor.setText("typed and reverted");
@@ -164,14 +166,14 @@ describe("Notebook import opening context", () => {
         return editor;
       });
       await importer._loadNotebook(notebookPath, false, { pane, signal: controller.signal });
-      expect(editor.isDestroyed()).toBe(!changed);
+      assert.equal(editor.isDestroyed(), !changed);
     });
   }
 
-  it("imports into the requested center pane after another pane becomes active during file reading", async () => {
+  it("imports into the requested center pane after another pane becomes active during file reading", async (t) => {
     const { original, another } = panes();
-    const activate = spyOn(lumine.packages, "activatePackage").and.callThrough();
-    const read = holdRead();
+    const activate = t.mock.method(lumine.packages, "activatePackage");
+    const read = holdRead(t);
     const pending = open(original);
     await read.started;
     another.activate();
@@ -181,19 +183,21 @@ describe("Notebook import opening context", () => {
     const editors = lumine.workspace
       .getTextEditors()
       .filter((editor) => !previousEditors.has(editor));
-    expect(editors.length).toBe(1);
-    expect(editors[0].getText()).toContain("answer = 42");
-    expect(editors[0].getGrammar().scopeName).toBe("source.python.ipy");
-    expect(editors[0].getSaveDialogOptions().defaultPath).toBe(path.join(directory, "model.ipy"));
-    expect(activate).not.toHaveBeenCalledWith("language-ipython");
-    expect(lumine.workspace.paneForItem(editors[0])).toBe(original);
-    expect(another.getItems()).toEqual([]);
+    assert.equal(editors.length, 1);
+    assert.ok(editors[0].getText().includes("answer = 42"));
+    assert.equal(editors[0].getGrammar().scopeName, "source.python.ipy");
+    assert.equal(editors[0].getSaveDialogOptions().defaultPath, path.join(directory, "model.ipy"));
+    assert.ok(
+      !activate.mock.calls.some((call) => isDeepStrictEqual(call.arguments, ["language-ipython"])),
+    );
+    assert.equal(lumine.workspace.paneForItem(editors[0]), original);
+    assert.deepEqual(another.getItems(), []);
   });
 
-  it("imports with Python when no IPython grammar is registered", async () => {
+  it("imports with Python when no IPython grammar is registered", async (t) => {
     await lumine.packages.deactivatePackage("language-ipython");
-    expect(lumine.grammars.grammarForScopeName("source.python.ipy")).toBeFalsy();
-    const activate = spyOn(lumine.packages, "activatePackage").and.callThrough();
+    assert.ok(!lumine.grammars.grammarForScopeName("source.python.ipy"));
+    const activate = t.mock.method(lumine.packages, "activatePackage");
     const pane = lumine.workspace.getCenter().getActivePane();
 
     await open(pane);
@@ -201,21 +205,23 @@ describe("Notebook import opening context", () => {
     const editors = lumine.workspace
       .getTextEditors()
       .filter((editor) => !previousEditors.has(editor));
-    expect(editors.length).toBe(1);
+    assert.equal(editors.length, 1);
     const [editor] = editors;
-    expect(editor.getGrammar().scopeName).toBe("source.python");
-    expect(editor.getText()).toContain("# %%");
-    expect(editor.getText()).toContain("answer = 42");
-    expect(editor.getSaveDialogOptions().defaultPath).not.toBe(path.join(directory, "model.ipy"));
-    expect(activate).not.toHaveBeenCalledWith("language-ipython");
+    assert.equal(editor.getGrammar().scopeName, "source.python");
+    assert.ok(editor.getText().includes("# %%"));
+    assert.ok(editor.getText().includes("answer = 42"));
+    assert.notEqual(editor.getSaveDialogOptions().defaultPath, path.join(directory, "model.ipy"));
+    assert.ok(
+      !activate.mock.calls.some((call) => isDeepStrictEqual(call.arguments, ["language-ipython"])),
+    );
   });
 
   for (const retirement of ["cancellation", "pane closure", "package deactivation"]) {
-    it(`creates no late source editor after ${retirement} while reading a notebook`, async () => {
+    it(`creates no late source editor after ${retirement} while reading a notebook`, async (t) => {
       const { original, another } = panes();
-      const read = holdRead();
+      const read = holdRead(t);
       const controller = new AbortController();
-      const error = spyOn(lumine.notifications, "addError");
+      const error = t.mock.method(lumine.notifications, "addError", () => {});
       const pending = open(original, controller.signal);
       await read.started;
       if (retirement === "cancellation") controller.abort();
@@ -224,23 +230,24 @@ describe("Notebook import opening context", () => {
       another.activate();
       read.release();
       await pending;
-      await load.calls.mostRecent().returnValue;
+      await load.mock.calls.at(-1).result;
 
-      expect(
+      assert.deepEqual(
         lumine.workspace.getTextEditors().filter((editor) => !previousEditors.has(editor)),
-      ).toEqual([]);
-      expect(another.getItems()).toEqual([]);
-      expect(error).not.toHaveBeenCalled();
+        [],
+      );
+      assert.deepEqual(another.getItems(), []);
+      assert.equal(error.mock.callCount(), 0);
     });
   }
 
   for (const explicit of [true, false]) {
-    it(`keeps an auxiliary center destination ${explicit ? "passed explicitly" : "captured without options"} while main becomes active during reading`, async () => {
+    it(`keeps an auxiliary center destination ${explicit ? "passed explicitly" : "captured without options"} while main becomes active during reading`, async (t) => {
       const workspace = lumine.workspace;
       const extra = await workspace.openEditorWindow({ show: false });
       const pane = extra.getEditorContainer().getActivePane();
       pane.activate();
-      const read = holdRead();
+      const read = holdRead(t);
       const pending = explicit ? open(pane) : importer._loadNotebook(notebookPath);
       await read.started;
       workspace.getMainWindow().getEditorContainer().getActivePane().activate();
@@ -248,14 +255,14 @@ describe("Notebook import opening context", () => {
       await pending;
 
       const editors = workspace.getTextEditors().filter((editor) => !previousEditors.has(editor));
-      expect(editors.length).toBe(1);
-      expect(workspace.paneForItem(editors[0])).toBe(pane);
-      expect(workspace.getWindowForElement(editors[0].getElement())).toBe(extra);
-      expect(editors[0].getText()).toContain("answer = 42");
+      assert.equal(editors.length, 1);
+      assert.equal(workspace.paneForItem(editors[0]), pane);
+      assert.equal(workspace.getWindowForElement(editors[0].getElement()), extra);
+      assert.ok(editors[0].getText().includes("answer = 42"));
     });
   }
 
-  it("keeps the native import command's auxiliary owner and pane while its dialog is pending", async () => {
+  it("keeps the native import command's auxiliary owner and pane while its dialog is pending", async (t) => {
     const workspace = lumine.workspace;
     const extra = await workspace.openEditorWindow({ show: false });
     const pane = extra.getEditorContainer().getActivePane();
@@ -265,30 +272,37 @@ describe("Notebook import opening context", () => {
       release = resolve;
     });
     releases.push(() => release({ canceled: true, filePaths: [] }));
-    const dialog = spyOn(extra, "showOpenDialog").and.returnValue(selected);
-    const mainDialog = spyOn(workspace.getMainWindow(), "showOpenDialog");
+    const dialog = t.mock.method(extra, "showOpenDialog", () => selected);
+    const mainDialog = t.mock.method(workspace.getMainWindow(), "showOpenDialog", () => {});
 
     lumine.commands.dispatch(pane.getElement(), "jupyter-cells:import-notebook");
 
-    expect(command.calls.mostRecent().args[0].pane).toBe(pane);
-    expect(dialog).toHaveBeenCalledOnceWith({
-      title: "Import Notebook",
-      filters: [{ name: "Jupyter Notebooks", extensions: ["ipynb"] }],
-      properties: ["openFile", "multiSelections"],
-    });
-    expect(mainDialog).not.toHaveBeenCalled();
+    assert.equal(command.mock.calls.at(-1).arguments[0].pane, pane);
+    assert.deepEqual(
+      dialog.mock.calls.map((call) => call.arguments),
+      [
+        [
+          {
+            title: "Import Notebook",
+            filters: [{ name: "Jupyter Notebooks", extensions: ["ipynb"] }],
+            properties: ["openFile", "multiSelections"],
+          },
+        ],
+      ],
+    );
+    assert.equal(mainDialog.mock.callCount(), 0);
     workspace.getMainWindow().getEditorContainer().getActivePane().activate();
     release({ canceled: false, filePaths: [notebookPath] });
-    await command.calls.mostRecent().returnValue;
+    await command.mock.calls.at(-1).result;
 
     const editors = workspace.getTextEditors().filter((editor) => !previousEditors.has(editor));
-    expect(editors.length).toBe(1);
-    expect(workspace.paneForItem(editors[0])).toBe(pane);
-    expect(workspace.getWindowForElement(editors[0].getElement())).toBe(extra);
-    expect(editors[0].getText()).toContain("answer = 42");
+    assert.equal(editors.length, 1);
+    assert.equal(workspace.paneForItem(editors[0]), pane);
+    assert.equal(workspace.getWindowForElement(editors[0].getElement()), extra);
+    assert.ok(editors[0].getText().includes("answer = 42"));
   });
 
-  it("finishes without importing when the native chooser's auxiliary owner closes", async () => {
+  it("finishes without importing when the native chooser's auxiliary owner closes", async (t) => {
     const workspace = lumine.workspace;
     const extra = await workspace.openEditorWindow({ show: false });
     const pane = extra.getEditorContainer().getActivePane();
@@ -297,33 +311,37 @@ describe("Notebook import opening context", () => {
       rejectDialog = reject;
     });
     releases.push(() => rejectDialog(new Error("The editor window has closed.")));
-    const dialog = spyOn(extra, "showOpenDialog").and.returnValue(selected);
+    const dialog = t.mock.method(extra, "showOpenDialog", () => selected);
     lumine.commands.dispatch(pane.getElement(), "jupyter-cells:import-notebook");
-    expect(dialog).toHaveBeenCalledTimes(1);
-    const pending = command.calls.mostRecent().returnValue;
+    assert.equal(dialog.mock.callCount(), 1);
+    const pending = command.mock.calls.at(-1).result;
 
-    expect(await workspace.closeEditorWindow(extra)).toBe(true);
+    assert.equal(await workspace.closeEditorWindow(extra), true);
     rejectDialog(
       Object.assign(new Error("The editor window has closed."), { code: "CLOSED_WINDOW" }),
     );
-    await expectAsync(pending).toBeResolved();
+    await assert.doesNotReject(pending);
 
-    expect(load).not.toHaveBeenCalled();
-    expect(workspace.getTextEditors().filter((editor) => !previousEditors.has(editor))).toEqual([]);
+    assert.equal(load.mock.callCount(), 0);
+    assert.deepEqual(
+      workspace.getTextEditors().filter((editor) => !previousEditors.has(editor)),
+      [],
+    );
   });
 
-  function holdImportValidation() {
+  function holdImportValidation(t) {
     const ready = Promise.withResolvers();
     const validation = Promise.withResolvers();
     releases.push(validation.resolve);
     const assign = lumine.grammars.assignLanguageMode.bind(lumine.grammars);
-    spyOn(lumine.grammars, "assignLanguageMode").and.callFake((buffer, id) => {
+    t.mock.method(lumine.grammars, "assignLanguageMode", (buffer, id) => {
       const result = assign(buffer, id);
       if (id !== "source.python.ipy") return result;
       const editor = lumine.workspace.getTextEditors().find((item) => item.getBuffer() === buffer);
-      if (!editor || jasmine.isSpy(editor.whenGrammarSettled)) return result;
+      if (!editor || typeof editor.whenGrammarSettled?.mock?.callCount === "function")
+        return result;
       const settle = editor.whenGrammarSettled.bind(editor);
-      spyOn(editor, "whenGrammarSettled").and.callFake(async () => {
+      t.mock.method(editor, "whenGrammarSettled", async () => {
         const settled = await settle();
         if (editor.getText().includes("answer = 42")) {
           ready.resolve(editor);
@@ -336,10 +354,10 @@ describe("Notebook import opening context", () => {
     return { ready: ready.promise, resume: validation.resolve };
   }
 
-  it("retires saved output after a path changes away and back during validation", async () => {
+  it("retires saved output after a path changes away and back during validation", async (t) => {
     const pane = lumine.workspace.getCenter().getActivePane();
-    const validation = holdImportValidation();
-    const output = { importOutputs: jasmine.createSpy("importOutputs") };
+    const validation = holdImportValidation(t);
+    const output = { importOutputs: t.mock.fn() };
     const registration = lumine.packages.serviceHub.provide("jupyter.output", "1.0.0", output);
     try {
       const pending = importer._loadNotebook(notebookPath, true, { pane });
@@ -348,9 +366,9 @@ describe("Notebook import opening context", () => {
       editor.getBuffer().setPath(null);
       validation.resume();
       await pending;
-      expect(editor.isDestroyed()).toBeFalse();
-      expect(editor.getText()).toContain("answer = 42");
-      expect(output.importOutputs).not.toHaveBeenCalled();
+      assert.equal(editor.isDestroyed(), false);
+      assert.ok(editor.getText().includes("answer = 42"));
+      assert.equal(output.importOutputs.mock.callCount(), 0);
     } finally {
       registration.dispose();
     }
@@ -360,34 +378,34 @@ describe("Notebook import opening context", () => {
     const title = canceled
       ? "keeps imported source and skips saved outputs after cancellation during validation"
       : "restores saved outputs through a provider published during validation";
-    it(title, async () => {
+    it(title, async (t) => {
       const { original } = panes();
       const controller = new AbortController();
-      const validation = holdImportValidation();
-      const output = { importOutputs: jasmine.createSpy("importOutputs") };
+      const validation = holdImportValidation(t);
+      const output = { importOutputs: t.mock.fn() };
       lumine.config.set("jupyter-cells.importNotebookResults", true);
       const pending = open(original, controller.signal);
       const editor = await validation.ready;
-      expect(editor).toBe(original.getActiveItem());
+      assert.equal(editor, original.getActiveItem());
       const registration = lumine.packages.serviceHub.provide("jupyter.output", "1.0.0", output);
       try {
         if (canceled) controller.abort();
         validation.resume();
         await pending;
-        await load.calls.mostRecent().returnValue;
+        await load.mock.calls.at(-1).result;
       } finally {
         registration.dispose();
       }
 
-      expect(output.importOutputs).toHaveBeenCalledTimes(canceled ? 0 : 1);
-      expect(editor.isDestroyed()).toBe(false);
-      expect(editor.getText()).toContain("answer = 42");
+      assert.equal(output.importOutputs.mock.callCount(), canceled ? 0 : 1);
+      assert.equal(editor.isDestroyed(), false);
+      assert.ok(editor.getText().includes("answer = 42"));
     });
   }
 
   for (const withSurvivor of [true, false]) {
     const remaining = withSurvivor ? "another renderer" : "no renderer";
-    it(`stops mounting saved output when Markdown conversion retires its provider with ${remaining}`, async () => {
+    it(`stops mounting saved output when Markdown conversion retires its provider with ${remaining}`, async (t) => {
       const { original } = panes();
       const notebook = JSON.parse(fs.readFileSync(notebookPath, "utf8"));
       notebook.cells.unshift({
@@ -397,22 +415,22 @@ describe("Notebook import opening context", () => {
       });
       fs.writeFileSync(notebookPath, JSON.stringify(notebook));
       lumine.config.set("jupyter-cells.importNotebookResults", true);
-      const info = spyOn(lumine.notifications, "addInfo");
+      const info = t.mock.method(lumine.notifications, "addInfo", () => {});
       const payload = { output_type: "display_data", data: { "text/plain": "intro" } };
       const survivor = {
-        markdownToOutput: jasmine.createSpy("live Markdown conversion").and.returnValue(payload),
-        importOutputs: jasmine.createSpy("live output mount"),
+        markdownToOutput: t.mock.fn(() => payload),
+        importOutputs: t.mock.fn(),
       };
       const publications = { registrations: new CompositeDisposable() };
       const retiring = {
-        markdownToOutput: jasmine.createSpy("retiring Markdown conversion").and.callFake(() => {
+        markdownToOutput: t.mock.fn(() => {
           publications.registrations.dispose();
           return payload;
         }),
-        importOutputs: jasmine.createSpy("retiring output mount"),
+        importOutputs: t.mock.fn(),
       };
       const hub = lumine.packages.serviceHub;
-      const services = require("../lib/services");
+      const services = require("../../lib/services");
       let duringCleanup;
       const cleanup = hub.consume(
         "spec.before-cells-output",
@@ -428,23 +446,28 @@ describe("Notebook import opening context", () => {
         hub.provideForActivation("jupyter.output", { "1.0.0": retiring }, publications);
         await open(original);
 
-        expect(retiring.markdownToOutput).toHaveBeenCalledTimes(1);
-        expect(duringCleanup).toBe(older ? survivor : null);
-        expect(retiring.importOutputs).not.toHaveBeenCalled();
-        expect(survivor.importOutputs).not.toHaveBeenCalled();
-        expect(original.getActiveItem().getText()).toContain("answer = 42");
+        assert.equal(retiring.markdownToOutput.mock.callCount(), 1);
+        assert.equal(duringCleanup, older ? survivor : null);
+        assert.equal(retiring.importOutputs.mock.callCount(), 0);
+        assert.equal(survivor.importOutputs.mock.callCount(), 0);
+        assert.ok(original.getActiveItem().getText().includes("answer = 42"));
 
         await open(original);
         const editor = original.getActiveItem();
-        expect(editor.getText()).toContain("answer = 42");
+        assert.ok(editor.getText().includes("answer = 42"));
         if (older) {
-          expect(survivor.importOutputs).toHaveBeenCalledTimes(2);
-          expect(survivor.importOutputs.calls.first().args[0]).toBe(editor);
-          expect(survivor.importOutputs.calls.first().args[1].outputs).toEqual([payload]);
+          assert.equal(survivor.importOutputs.mock.callCount(), 2);
+          assert.equal(survivor.importOutputs.mock.calls.at(0).arguments[0], editor);
+          assert.deepEqual(survivor.importOutputs.mock.calls.at(0).arguments[1].outputs, [payload]);
         } else {
-          expect(info).toHaveBeenCalledOnceWith(
-            "Install the jupyter-repl package to render the notebook's saved results inline.",
-            { window: original.getContainer().getWindow() },
+          assert.deepEqual(
+            info.mock.calls.map((call) => call.arguments),
+            [
+              [
+                "Install the jupyter-repl package to render the notebook's saved results inline.",
+                { window: original.getContainer().getWindow() },
+              ],
+            ],
           );
         }
       } finally {

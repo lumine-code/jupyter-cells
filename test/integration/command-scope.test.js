@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("jupyter-cells command scopes", () => {
   const commands = [
     "select-cell",
@@ -21,7 +23,7 @@ describe("jupyter-cells command scopes", () => {
   let editor, mini, button;
 
   beforeEach(async () => {
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     await lumine.packages.activatePackage("jupyter-cells");
     editor = await lumine.workspace.open();
     mini = lumine.workspace.buildTextEditor({ mini: true });
@@ -38,16 +40,14 @@ describe("jupyter-cells command scopes", () => {
 
   it("exposes local actions only where their registered surface handles them", () => {
     for (const command of commands) {
-      expect(lumine.commands.canDispatch(editor.getElement(), command))
-        .withContext(command)
-        .toBe(true);
-      expect(lumine.commands.canDispatch(button, command)).withContext(command).toBe(false);
-      expect(lumine.commands.canDispatch(lumine.workspace.getElement(), command))
-        .withContext(command)
-        .toBe(false);
-      expect(lumine.commands.canDispatch(mini.getElement(), command))
-        .withContext(command)
-        .toBe(false);
+      assert.equal(lumine.commands.canDispatch(editor.getElement(), command), true, command);
+      assert.equal(lumine.commands.canDispatch(button, command), false, command);
+      assert.equal(
+        lumine.commands.canDispatch(lumine.workspace.getElement(), command),
+        false,
+        command,
+      );
+      assert.equal(lumine.commands.canDispatch(mini.getElement(), command), false, command);
     }
   });
 
@@ -57,17 +57,21 @@ describe("jupyter-cells command scopes", () => {
       ["move-cell-up", "move-cell-down"].map((name) => `jupyter-cells:${name}`),
     );
     for (const command of commands)
-      expect(lumine.commands.canDispatch(editor.getElement(), command))
-        .withContext(command)
-        .toBe(!mutators.has(command));
+      assert.equal(
+        lumine.commands.canDispatch(editor.getElement(), command),
+        !mutators.has(command),
+        command,
+      );
   });
 
   it("does not offer local actions in an empty workspace", () => {
     editor.destroy();
     for (const command of commands)
-      expect(lumine.commands.canDispatch(lumine.workspace.getElement(), command))
-        .withContext(command)
-        .toBe(false);
+      assert.equal(
+        lumine.commands.canDispatch(lumine.workspace.getElement(), command),
+        false,
+        command,
+      );
   });
 
   it("keeps importing global and limits notebook controls to runnable actions", () => {
@@ -75,15 +79,15 @@ describe("jupyter-cells command scopes", () => {
     notebook.className = "jupyter-notebook-container";
     lumine.workspace.getElement().appendChild(notebook);
     try {
-      expect(lumine.commands.canDispatch(button, "jupyter-cells:import-notebook")).toBe(true);
-      expect(lumine.commands.canDispatch(notebook, "jupyter-cells:run-cell")).toBe(true);
-      expect(lumine.commands.canDispatch(notebook, "jupyter-cells:select-cell")).toBe(false);
+      assert.equal(lumine.commands.canDispatch(button, "jupyter-cells:import-notebook"), true);
+      assert.equal(lumine.commands.canDispatch(notebook, "jupyter-cells:run-cell"), true);
+      assert.equal(lumine.commands.canDispatch(notebook, "jupyter-cells:select-cell"), false);
     } finally {
       notebook.remove();
     }
   });
 
-  it("runs once when the target editor is nested in a notebook container", async () => {
+  it("runs once when the target editor is nested in a notebook container", async (t) => {
     const { createRequire } = require("node:module");
     const requireCurrent = createRequire(
       require("node:path").join(
@@ -91,7 +95,7 @@ describe("jupyter-cells command scopes", () => {
         "package.json",
       ),
     );
-    const run = spyOn(requireCurrent("./lib/run-cells"), "runCell").and.resolveTo();
+    const run = t.mock.method(requireCurrent("./lib/run-cells"), "runCell", async () => {});
     const notebook = document.createElement("div");
     notebook.className = "jupyter-notebook-container";
     const fragment = lumine.workspace.buildTextEditor();
@@ -99,8 +103,8 @@ describe("jupyter-cells command scopes", () => {
     lumine.workspace.getElement().appendChild(notebook);
     try {
       await lumine.commands.dispatch(fragment.getElement(), "jupyter-cells:run-cell");
-      expect(run).toHaveBeenCalledTimes(1);
-      expect(run.calls.mostRecent().args[0]).toBe(fragment);
+      assert.equal(run.mock.callCount(), 1);
+      assert.equal(run.mock.calls.at(-1).arguments[0], fragment);
     } finally {
       fragment.destroy();
       notebook.remove();

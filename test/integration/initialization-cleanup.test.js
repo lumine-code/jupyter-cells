@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("jupyter-cells initialization cleanup", () => {
   let pack;
 
@@ -6,7 +8,7 @@ describe("jupyter-cells initialization cleanup", () => {
       await lumine.packages.unloadPackage("jupyter-cells", { serialize: false });
     pack = lumine.packages.loadPackage("jupyter-cells");
     pack.initializeForExternalUse("initialization cleanup spec");
-    expect(pack.mainActivationStarted).toBe(false);
+    assert.equal(pack.mainActivationStarted, false);
   });
 
   afterEach(async () => {
@@ -16,19 +18,19 @@ describe("jupyter-cells initialization cleanup", () => {
 
   it("deactivates before activation and can activate afterwards", async () => {
     const scope = pack.lifecycleContext.subscriptions;
-    await expectAsync(pack.deactivate()).toBeResolved();
-    expect(scope.disposed).toBe(true);
+    await assert.doesNotReject(pack.deactivate());
+    assert.equal(scope.disposed, true);
     const active = await lumine.packages.activatePackage("jupyter-cells");
-    expect(active.mainActivated).toBe(true);
-    expect(active.lifecycleContext.subscriptions.disposed).toBe(false);
+    assert.equal(active.mainActivated, true);
+    assert.equal(active.lifecycleContext.subscriptions.disposed, false);
   });
 
   it("unloads an initialized main before activation", async () => {
     const scope = pack.lifecycleContext.subscriptions;
-    await expectAsync(
+    await assert.doesNotReject(
       lumine.packages.unloadPackage("jupyter-cells", { serialize: false }),
-    ).toBeResolved();
-    expect(scope.disposed).toBe(true);
-    expect(lumine.packages.getLoadedPackage("jupyter-cells")).toBeUndefined();
+    );
+    assert.equal(scope.disposed, true);
+    assert.equal(lumine.packages.getLoadedPackage("jupyter-cells"), undefined);
   });
 });

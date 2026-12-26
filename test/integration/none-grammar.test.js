@@ -1,10 +1,12 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("Cell boundaries with no grammar", () => {
   let cells, editor, markers;
 
   beforeEach(async () => {
     await lumine.packages.activatePackage("jupyter-cells");
-    cells = require("../lib/cells");
-    const CellMarkers = require("../lib/cell-markers");
+    cells = require("../../lib/cells");
+    const CellMarkers = require("../../lib/cell-markers");
     await lumine.packages.activatePackage("language-python");
     editor = await lumine.workspace.open("none-cells.py");
     editor.setText("# %% First\nfirst = 1\n# %% Second\nsecond = 2\n");
@@ -20,19 +22,20 @@ describe("Cell boundaries with no grammar", () => {
     cells.dispose();
   });
 
-  it("clears existing boundaries on a grammar change and resumes after a grammar is restored", async () => {
-    const updates = jasmine.createSpy("updates");
+  it("clears existing boundaries on a grammar change and resumes after a grammar is restored", async (t) => {
+    const updates = t.mock.fn();
     const subscription = markers.onDidUpdate(updates);
     try {
       lumine.grammars.assignGrammar(editor, lumine.grammars.nullGrammar);
       await conditionPromise(() => editor.buffer.cellMarkerLayer.getMarkerCount() === 0);
-      expect(updates.calls.mostRecent().args[0].breakpoints).toEqual([]);
+      assert.deepEqual(updates.mock.calls.at(-1).arguments[0].breakpoints, []);
 
       lumine.grammars.autoAssignLanguageMode(editor.buffer);
       await conditionPromise(() => editor.buffer.cellMarkerLayer.getMarkerCount() === 2);
-      expect(updates.calls.mostRecent().args[0].breakpoints.map((point) => point.row)).toEqual([
-        0, 2,
-      ]);
+      assert.deepEqual(
+        updates.mock.calls.at(-1).arguments[0].breakpoints.map((point) => point.row),
+        [0, 2],
+      );
     } finally {
       subscription.dispose();
     }
@@ -48,26 +51,26 @@ describe("Cell boundaries with no grammar", () => {
     lumine.grammars.assignGrammar(editor, grammar);
 
     await pending;
-    expect(editor.buffer.cellMarkerLayer.getMarkerCount()).toBe(0);
+    assert.ok(editor.buffer.cellMarkerLayer.getMarkerCount() === 0);
     await cells.updateCellMarkers(editor);
-    expect(editor.buffer.cellMarkerLayer.getMarkerCount()).toBe(1);
+    assert.equal(editor.buffer.cellMarkerLayer.getMarkerCount(), 1);
   });
 
-  it("does not settle syntax or read the document while None is selected", async () => {
+  it("does not settle syntax or read the document while None is selected", async (t) => {
     lumine.grammars.assignGrammar(editor, lumine.grammars.nullGrammar);
     await conditionPromise(() => editor.buffer.cellMarkerLayer.getMarkerCount() === 0);
-    spyOn(editor, "whenGrammarSettled").and.callThrough();
-    spyOn(editor, "getText").and.callThrough();
-    spyOn(editor, "lineTextForBufferRow").and.callThrough();
-    spyOn(editor.buffer, "analyzeSyntax").and.callThrough();
+    t.mock.method(editor, "whenGrammarSettled");
+    t.mock.method(editor, "getText");
+    t.mock.method(editor, "lineTextForBufferRow");
+    t.mock.method(editor.buffer, "analyzeSyntax");
 
-    expect(cells.getCells(editor)).toEqual([]);
-    expect(cells.getBreakpoints(editor)).toEqual([]);
-    expect(await cells.getCellDescriptors(editor)).toEqual([]);
-    expect(await cells.getExecutionBlocks(editor)).toEqual([]);
-    expect(editor.whenGrammarSettled).not.toHaveBeenCalled();
-    expect(editor.getText).not.toHaveBeenCalled();
-    expect(editor.lineTextForBufferRow).not.toHaveBeenCalled();
-    expect(editor.buffer.analyzeSyntax).not.toHaveBeenCalled();
+    assert.deepEqual(cells.getCells(editor), []);
+    assert.deepEqual(cells.getBreakpoints(editor), []);
+    assert.deepEqual(await cells.getCellDescriptors(editor), []);
+    assert.deepEqual(await cells.getExecutionBlocks(editor), []);
+    assert.equal(editor.whenGrammarSettled.mock.callCount(), 0);
+    assert.equal(editor.getText.mock.callCount(), 0);
+    assert.equal(editor.lineTextForBufferRow.mock.callCount(), 0);
+    assert.equal(editor.buffer.analyzeSyntax.mock.callCount(), 0);
   });
 });

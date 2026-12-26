@@ -1,10 +1,11 @@
-const cells = require("../lib/cells");
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const cells = require("../../lib/cells");
 
 describe("background cell boundary detection", () => {
   let editor, service, previousExecution;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
     previousExecution = lumine.grammars.syntaxExecution;
     lumine.grammars.syntaxExecution = "worker";
     lumine.config.set("jupyter-cells.cellMarkers", false);
@@ -18,76 +19,85 @@ describe("background cell boundary detection", () => {
     lumine.grammars.syntaxExecution = previousExecution;
   });
 
-  it("keeps marker-free background checks text-only and answers explicit queries", async () => {
+  it("keeps marker-free background checks text-only and answers explicit queries", async (t) => {
     editor.setText("meaning = 42\r\nname = '日'\r\n");
-    const ready = spyOn(editor, "whenGrammarSettled").and.callThrough();
-    const analyze = spyOn(editor.getBuffer(), "analyzeSyntax").and.callThrough();
+    const ready = t.mock.method(editor, "whenGrammarSettled");
+    const analyze = t.mock.method(editor.getBuffer(), "analyzeSyntax");
     lumine.config.set("jupyter-cells.cellMarkers", true);
 
-    expect(service.provideJupyterCells().initBreakpoints(editor)).toEqual([]);
-    expect(await cells.updateCellMarkers(editor, { background: true })).toEqual([]);
-    expect(ready).not.toHaveBeenCalled();
-    expect(analyze).not.toHaveBeenCalled();
+    assert.deepEqual(service.provideJupyterCells().initBreakpoints(editor), []);
+    assert.deepEqual(await cells.updateCellMarkers(editor, { background: true }), []);
+    assert.equal(ready.mock.callCount(), 0);
+    assert.equal(analyze.mock.callCount(), 0);
 
     const descriptors = await cells.getCellDescriptors(editor);
-    expect(descriptors.map(({ source }) => source)).toEqual(["meaning = 42\nname = '日'\n"]);
-    expect(analyze).toHaveBeenCalled();
+    assert.deepEqual(
+      descriptors.map(({ source }) => source),
+      ["meaning = 42\nname = '日'\n"],
+    );
+    assert.ok(analyze.mock.callCount() > 0);
   });
 
-  it("asks exact syntax about candidates and clears dividers after their removal", async () => {
+  it("asks exact syntax about candidates and clears dividers after their removal", async (t) => {
     editor.setText('value = "# %% not a comment"\n# %% A real header\nvalue = 1\n');
     cells.prepareCellDecoration(editor);
-    const analyze = spyOn(editor.getBuffer(), "analyzeSyntax").and.callThrough();
+    const analyze = t.mock.method(editor.getBuffer(), "analyzeSyntax");
     const breakpoints = await cells.updateCellMarkers(editor, { background: true });
-    expect(breakpoints.map(({ row }) => row)).toEqual([1]);
-    expect(editor.getBuffer().cellMarkerLayer.getMarkerCount()).toBe(1);
-    expect(analyze).toHaveBeenCalled();
+    assert.deepEqual(
+      breakpoints.map(({ row }) => row),
+      [1],
+    );
+    assert.equal(editor.getBuffer().cellMarkerLayer.getMarkerCount(), 1);
+    assert.ok(analyze.mock.callCount() > 0);
 
     editor.setText("value = 1\n");
-    analyze.calls.reset();
-    expect(await cells.updateCellMarkers(editor, { background: true })).toEqual([]);
-    expect(analyze).not.toHaveBeenCalled();
-    expect(editor.getBuffer().cellMarkerLayer.getMarkerCount()).toBe(0);
+    analyze.mock.resetCalls();
+    assert.deepEqual(await cells.updateCellMarkers(editor, { background: true }), []);
+    assert.equal(analyze.mock.callCount(), 0);
+    assert.ok(editor.getBuffer().cellMarkerLayer.getMarkerCount() === 0);
   });
 
   it("preserves marker forms already accepted by the legacy matcher", async () => {
     editor.setText("value = 1\r\n# In1]\r\nvalue = 2\r\n");
     const breakpoints = await cells.updateCellMarkers(editor, { background: true });
-    expect(breakpoints.map(({ row }) => row)).toEqual([1]);
+    assert.deepEqual(
+      breakpoints.map(({ row }) => row),
+      [1],
+    );
   });
 
-  it("does not publish an earlier scan onto a replacement marker layer", async () => {
+  it("does not publish an earlier scan onto a replacement marker layer", async (t) => {
     editor.setText("# %% Header\nx = 1\n");
     cells.prepareCellDecoration(editor);
     let release;
     const gate = new Promise((resolve) => (release = resolve));
     const whenGrammarSettled = editor.whenGrammarSettled.bind(editor);
-    const settle = spyOn(editor, "whenGrammarSettled").and.callFake(async () => {
+    const settle = t.mock.method(editor, "whenGrammarSettled", async () => {
       await gate;
       return whenGrammarSettled();
     });
     const pending = cells.updateCellMarkers(editor, { background: true });
     try {
-      await conditionPromise(() => settle.calls.any());
+      await conditionPromise(() => settle.mock.callCount() > 0);
       cells.destroyCellMarkers(editor);
       cells.prepareCellDecoration(editor);
       const replacement = editor.getBuffer().cellMarkerLayer;
       const sentinel = replacement.markPosition([1, 0]);
       release();
-      expect(await pending).toEqual([]);
-      expect(replacement.getMarkers()).toEqual([sentinel]);
+      assert.deepEqual(await pending, []);
+      assert.deepEqual(replacement.getMarkers(), [sentinel]);
     } finally {
       release();
     }
   });
 
-  it("does not admit syntax work when its marker layer is removed during the text preflight", async () => {
+  it("does not admit syntax work when its marker layer is removed during the text preflight", async (t) => {
     editor.setText("# %% Header\nx = 1\n");
     cells.prepareCellDecoration(editor);
-    const ready = spyOn(editor, "whenGrammarSettled").and.callThrough();
+    const ready = t.mock.method(editor, "whenGrammarSettled");
     const pending = cells.updateCellMarkers(editor, { background: true });
     cells.destroyCellMarkers(editor);
-    expect(await pending).toEqual([]);
-    expect(ready).not.toHaveBeenCalled();
+    assert.deepEqual(await pending, []);
+    assert.equal(ready.mock.callCount(), 0);
   });
 });

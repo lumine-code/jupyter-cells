@@ -1,18 +1,21 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs").promises;
 const os = require("os");
 const path = require("path");
 
-const { exportNotebook, buildNotebook } = require("../lib/export-notebook");
-const cells = require("../lib/cells");
-const { _loadNotebook } = require("../lib/import-notebook");
-const { parseNotebook } = require("../lib/nbformat");
-const services = require("../lib/services");
+const { exportNotebook, buildNotebook } = require("../../lib/export-notebook");
+const cells = require("../../lib/cells");
+const { _loadNotebook } = require("../../lib/import-notebook");
+const { parseNotebook } = require("../../lib/nbformat");
+const services = require("../../lib/services");
 
 describe("notebook export", () => {
   let editor, temporaryDirectory, kernelReleases;
 
   beforeEach(async () => {
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     editor = await lumine.workspace.open();
     kernelReleases = [];
     temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "jupyter-cells-export-"));
@@ -25,22 +28,24 @@ describe("notebook export", () => {
     await fs.rm(temporaryDirectory, { recursive: true, force: true });
   });
 
-  it("opens a save dialog for the source editor's notebook name", async () => {
-    const choosePath = spyOn(lumine.window, "showSaveDialog").and.returnValue(
-      Promise.resolve({ canceled: true }),
+  it("opens a save dialog for the source editor's notebook name", async (t) => {
+    const choosePath = t.mock.method(
+      lumine.window,
+      "showSaveDialog",
+      (
+        (value) => () =>
+          value
+      )(Promise.resolve({ canceled: true })),
     );
 
     await exportNotebook(editor);
 
-    expect(choosePath.calls.mostRecent().args[0]).toEqual(
-      jasmine.objectContaining({
-        title: editor.getTitle(),
-        defaultPath: jasmine.stringMatching(/\.ipynb$/),
-      }),
-    );
+    const options = choosePath.mock.calls.at(-1).arguments[0];
+    assert.equal(options.title, editor.getTitle());
+    assert.match(options.defaultPath, /\.ipynb$/);
   });
 
-  it("reads kernel metadata from the provider current after cell preparation", async () => {
+  it("reads kernel metadata from the provider current after cell preparation", async (t) => {
     await lumine.packages.activatePackage("language-python");
     lumine.grammars.assignLanguageMode(editor.getBuffer(), "source.python");
     editor.setText("# %%\nanswer = 42\n");
@@ -48,17 +53,24 @@ describe("notebook export", () => {
     const settle = editor.whenGrammarSettled.bind(editor);
     const ready = Promise.withResolvers();
     const handoff = Promise.withResolvers();
-    spyOn(editor, "whenGrammarSettled").and.callFake(async (...args) => {
+    t.mock.method(editor, "whenGrammarSettled", async (...args) => {
       const settled = await settle(...args);
       ready.resolve();
       await handoff.promise;
       return settled;
     });
     const kernelSpec = { name: "python3", display_name: "Python 3", language: "python" };
-    const previous = jasmine.createSpy("previous kernel provider");
+    const previous = t.mock.fn();
     kernelReleases.push(services.addKernel({ getKernelForEditor: previous }));
     const filePath = path.join(temporaryDirectory, "export.ipynb");
-    spyOn(lumine.window, "showSaveDialog").and.resolveTo({ canceled: false, filePath });
+    t.mock.method(
+      lumine.window,
+      "showSaveDialog",
+      (
+        (value) => () =>
+          Promise.resolve(value)
+      )({ canceled: false, filePath }),
+    );
 
     const pending = exportNotebook(editor);
     await Promise.race([
@@ -75,29 +87,43 @@ describe("notebook export", () => {
     handoff.resolve();
     await pending;
 
-    expect(previous).not.toHaveBeenCalled();
+    assert.equal(previous.mock.callCount(), 0);
     const notebook = parseNotebook(JSON.parse(await fs.readFile(filePath, "utf8")));
-    expect(notebook.metadata.kernelspec).toEqual(kernelSpec);
-    expect(notebook.cells[0].source).toContain("answer = 42");
+    assert.deepEqual(notebook.metadata.kernelspec, kernelSpec);
+    assert.ok(notebook.cells[0].source.includes("answer = 42"));
   });
 
-  it("exports without a kernelspec when no kernel provider is registered", async () => {
+  it("exports without a kernelspec when no kernel provider is registered", async (t) => {
     const filePath = path.join(temporaryDirectory, "no-kernel.ipynb");
-    spyOn(lumine.window, "showSaveDialog").and.resolveTo({ canceled: false, filePath });
+    t.mock.method(
+      lumine.window,
+      "showSaveDialog",
+      (
+        (value) => () =>
+          Promise.resolve(value)
+      )({ canceled: false, filePath }),
+    );
 
     await exportNotebook(editor);
 
-    expect(JSON.parse(await fs.readFile(filePath, "utf8")).metadata.kernelspec).toBeUndefined();
+    assert.equal(JSON.parse(await fs.readFile(filePath, "utf8")).metadata.kernelspec, undefined);
   });
 
   for (const change of ["close", "edit", "rename away and back"]) {
-    it(`keeps an existing destination after a source ${change} during cell preparation`, async () => {
+    it(`keeps an existing destination after a source ${change} during cell preparation`, async (t) => {
       const filePath = path.join(temporaryDirectory, "existing.ipynb");
       await fs.writeFile(filePath, "previous contents");
-      spyOn(lumine.window, "showSaveDialog").and.resolveTo({ canceled: false, filePath });
+      t.mock.method(
+        lumine.window,
+        "showSaveDialog",
+        (
+          (value) => () =>
+            Promise.resolve(value)
+        )({ canceled: false, filePath }),
+      );
       const ready = Promise.withResolvers();
       const prepared = Promise.withResolvers();
-      spyOn(cells, "getCellDescriptors").and.callFake(() => {
+      t.mock.method(cells, "getCellDescriptors", () => {
         ready.resolve();
         return prepared.promise;
       });
@@ -114,17 +140,25 @@ describe("notebook export", () => {
         prepared.resolve([]);
       }
       await pending;
-      expect(await fs.readFile(filePath, "utf8")).toBe("previous contents");
+      assert.equal(await fs.readFile(filePath, "utf8"), "previous contents");
     });
   }
 
-  it("writes repeated exports to a destination in confirmation order", async () => {
+  it("writes repeated exports to a destination in confirmation order", async (t) => {
     const filePath = path.join(temporaryDirectory, "same.ipynb");
-    spyOn(lumine.window, "showSaveDialog").and.resolveTo({ canceled: false, filePath });
+    t.mock.method(
+      lumine.window,
+      "showSaveDialog",
+      (
+        (value) => () =>
+          Promise.resolve(value)
+      )({ canceled: false, filePath }),
+    );
     const ready = Promise.withResolvers();
     const prepared = Promise.withResolvers();
-    const descriptors = spyOn(cells, "getCellDescriptors").and.callFake(() => {
-      if (descriptors.calls.count() === 1) {
+    let calls = 0;
+    const descriptors = t.mock.method(cells, "getCellDescriptors", () => {
+      if (++calls === 1) {
         ready.resolve();
         return prepared.promise;
       }
@@ -135,11 +169,12 @@ describe("notebook export", () => {
     const second = exportNotebook(editor);
     await Promise.resolve();
     await Promise.resolve();
-    expect(descriptors).toHaveBeenCalledTimes(1);
+    assert.equal(descriptors.mock.callCount(), 1);
     prepared.resolve([{ cellType: "code", source: "first" }]);
     await Promise.all([first, second]);
-    expect(descriptors).toHaveBeenCalledTimes(2);
-    expect(parseNotebook(JSON.parse(await fs.readFile(filePath, "utf8"))).cells[0].source).toBe(
+    assert.equal(descriptors.mock.callCount(), 2);
+    assert.equal(
+      parseNotebook(JSON.parse(await fs.readFile(filePath, "utf8"))).cells[0].source,
       "second",
     );
   });
@@ -166,7 +201,7 @@ describe("notebook marker round-trip", () => {
       : { cell_type: cellType, source, metadata: {} };
   }
 
-  async function pauseImportValidation(notebookPath) {
+  async function pauseImportValidation(t, notebookPath) {
     let reach, resume;
     const reached = new Promise((resolve) => {
       reach = resolve;
@@ -175,13 +210,13 @@ describe("notebook marker round-trip", () => {
       resume = resolve;
     });
     const assign = lumine.grammars.assignLanguageMode.bind(lumine.grammars);
-    spyOn(lumine.grammars, "assignLanguageMode").and.callFake((buffer, ...args) => {
+    t.mock.method(lumine.grammars, "assignLanguageMode", (buffer, ...args) => {
       const result = assign(buffer, ...args);
       const mode = buffer.getLanguageMode();
       const method = mode.atGrammarSettlement ? "atGrammarSettlement" : "atTransactionEnd";
-      if (jasmine.isSpy(mode[method])) return result;
+      if (typeof mode[method]?.mock?.callCount === "function") return result;
       const settle = mode[method].bind(mode);
-      spyOn(mode, method).and.callFake(async () => {
+      t.mock.method(mode, method, async () => {
         const transaction = await settle();
         reach(lumine.workspace.getTextEditors().find((editor) => editor.getBuffer() === buffer));
         await gate;
@@ -193,10 +228,10 @@ describe("notebook marker round-trip", () => {
     return { editor: await reached, pending, resume };
   }
 
-  beforeEach(async () => {
+  beforeEach(async (t) => {
     await lumine.packages.activatePackage("language-python");
-    await lumine.packages.activatePackage(path.resolve(__dirname, "..", "..", "language-ipython"));
-    info = spyOn(lumine.notifications, "addInfo");
+    await lumine.packages.activatePackage(path.resolve(__dirname, "../../..", "language-ipython"));
+    info = t.mock.method(lumine.notifications, "addInfo", () => {});
     temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "jupyter-cells-"));
   });
 
@@ -234,7 +269,7 @@ describe("notebook marker round-trip", () => {
     await languageMode.ready;
     await languageMode.atTransactionEnd();
 
-    expect(editor.getText().split(/\r?\n/)).toEqual([
+    assert.deepEqual(editor.getText().split(/\r?\n/), [
       "# %%",
       "value = 1",
       "# %% [markdown]",
@@ -243,14 +278,26 @@ describe("notebook marker round-trip", () => {
     ]);
 
     const roundTripped = parseNotebook(await buildNotebook(editor));
-    expect(roundTripped.cells.map((cell) => cell.cell_type)).toEqual(["code", "markdown"]);
-    expect(roundTripped.cells.map((cell) => cell.source)).toEqual(["value = 1", "Heading\nbody"]);
-    expect(info).toHaveBeenCalledWith(
-      "Install the jupyter-repl package to render the notebook's saved results inline.",
-      { window: lumine.workspace.getMainWindow() },
+    assert.deepEqual(
+      roundTripped.cells.map((cell) => cell.cell_type),
+      ["code", "markdown"],
     );
-    expect(editor.getGrammar().scopeName).toBe("source.python.ipy");
-    expect(editor.getSaveDialogOptions().defaultPath).toBe(
+    assert.deepEqual(
+      roundTripped.cells.map((cell) => cell.source),
+      ["value = 1", "Heading\nbody"],
+    );
+    assert.ok(
+      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+        info.mock.calls,
+        [
+          "Install the jupyter-repl package to render the notebook's saved results inline.",
+          { window: lumine.workspace.getMainWindow() },
+        ],
+      ),
+    );
+    assert.equal(editor.getGrammar().scopeName, "source.python.ipy");
+    assert.equal(
+      editor.getSaveDialogOptions().defaultPath,
       path.join(temporaryDirectory, "markers.ipy"),
     );
   });
@@ -282,10 +329,12 @@ describe("notebook marker round-trip", () => {
     await _loadNotebook(notebookPath);
     const editor = lumine.workspace.getActiveTextEditor();
     const result = parseNotebook(await buildNotebook(editor));
-    expect(result.cells.map((cell) => cell.cell_type)).toEqual(
+    assert.deepEqual(
+      result.cells.map((cell) => cell.cell_type),
       original.map((cell) => cell.cell_type),
     );
-    expect(result.cells.map((cell) => cell.source)).toEqual(
+    assert.deepEqual(
+      result.cells.map((cell) => cell.source),
       original.map((cell) => cell.source.join("")),
     );
   });
@@ -303,10 +352,11 @@ describe("notebook marker round-trip", () => {
     const editor = lumine.workspace.getActiveTextEditor();
     const result = parseNotebook(await buildNotebook(editor));
 
-    expect(result.cells.map((cell) => [cell.cell_type, cell.source])).toEqual(
+    assert.deepEqual(
+      result.cells.map((cell) => [cell.cell_type, cell.source]),
       original.map((cell) => [cell.cell_type, cell.source]),
     );
-    expect(editor.getGrammar().scopeName).toBe("source.python.ipy");
+    assert.equal(editor.getGrammar().scopeName, "source.python.ipy");
   });
 
   for (const [endingName, ending] of [
@@ -329,29 +379,35 @@ describe("notebook marker round-trip", () => {
 
       await _loadNotebook(notebookPath);
       const editor = lumine.workspace.getActiveTextEditor();
-      const descriptors = await require("../lib/cells").getCellDescriptors(editor);
+      const descriptors = await require("../../lib/cells").getCellDescriptors(editor);
       const expected = original.map((cell) => [cell.cell_type, cell.source]);
-      expect(descriptors.map((cell) => [cell.cellType, cell.source])).toEqual(expected);
-      const blocks = await require("../lib/cells").getExecutionBlocks(editor);
-      expect(blocks.map((block) => [block.cellType, block.code])).toEqual(
+      assert.deepEqual(
+        descriptors.map((cell) => [cell.cellType, cell.source]),
+        expected,
+      );
+      const blocks = await require("../../lib/cells").getExecutionBlocks(editor);
+      assert.deepEqual(
+        blocks.map((block) => [block.cellType, block.code]),
         original.map((cell) => [cell.cell_type, cell.source.replace(/\r\n|\r/g, "\n")]),
       );
       const exported = await buildNotebook(editor);
-      expect(exported.cells.map((cell) => [cell.cell_type, cell.source.join("")])).toEqual(
+      assert.deepEqual(
+        exported.cells.map((cell) => [cell.cell_type, cell.source.join("")]),
         expected,
       );
-      expect(
+      assert.deepEqual(
         parseNotebook(exported, { preserveSourceLineEndings: true }).cells.map((cell) => [
           cell.cell_type,
           cell.source,
         ]),
-      ).toEqual(expected);
-      expect(editor.getGrammar().scopeName).toBe("source.python.ipy");
+        expected,
+      );
+      assert.equal(editor.getGrammar().scopeName, "source.python.ipy");
     });
   }
 
   for (const cellType of ["raw", "markdown", "code"]) {
-    it(`refuses a reserved delimiter inside an imported ${cellType} payload`, async () => {
+    it(`refuses a reserved delimiter inside an imported ${cellType} payload`, async (t) => {
       const original = [
         originalCell("code", "first = 1"),
         originalCell(cellType, "before\n# %% [raw] Payload\nbytes"),
@@ -360,46 +416,47 @@ describe("notebook marker round-trip", () => {
       const { notebookPath, serialized } = await writeNotebook("collision-" + cellType, original);
       const previous = await lumine.workspace.open();
       previous.setText("existing source");
-      const warnings = spyOn(lumine.notifications, "addWarning");
+      const warnings = t.mock.method(lumine.notifications, "addWarning", () => {});
 
       await _loadNotebook(notebookPath, true);
 
-      expect(lumine.workspace.getTextEditors()).toEqual([previous]);
-      expect(previous.isDestroyed()).toBe(false);
-      expect(previous.getText()).toBe("existing source");
-      const [message, options] = warnings.calls.mostRecent().args;
-      expect(message).toBe("Notebook cannot be converted without changing its source");
-      expect(options.detail).toBe(`Path: ${notebookPath}\nCell: 2\nLine: 2`);
-      expect(options.description).toContain("Open the notebook directly");
-      expect(info).not.toHaveBeenCalled();
-      expect(await fs.readFile(notebookPath, "utf8")).toBe(serialized);
+      assert.deepEqual(lumine.workspace.getTextEditors(), [previous]);
+      assert.equal(previous.isDestroyed(), false);
+      assert.equal(previous.getText(), "existing source");
+      const [message, options] = warnings.mock.calls.at(-1).arguments;
+      assert.equal(message, "Notebook cannot be converted without changing its source");
+      assert.equal(options.detail, `Path: ${notebookPath}\nCell: 2\nLine: 2`);
+      assert.ok(options.description.includes("Open the notebook directly"));
+      assert.equal(info.mock.callCount(), 0);
+      assert.equal(await fs.readFile(notebookPath, "utf8"), serialized);
     });
   }
 
-  it("keeps a marker inside a Python string as code during import validation", async () => {
+  it("keeps a marker inside a Python string as code during import validation", async (t) => {
     const original = [
       originalCell("code", 'value = """\n# %% [raw]\ninside string\n"""\n'),
       originalCell("markdown", "# Heading\n"),
       originalCell("raw", "unchanged bytes\n"),
     ];
     const { notebookPath } = await writeNotebook("string-marker", original);
-    const warnings = spyOn(lumine.notifications, "addWarning");
+    const warnings = t.mock.method(lumine.notifications, "addWarning", () => {});
 
     await _loadNotebook(notebookPath);
 
     const result = parseNotebook(await buildNotebook(lumine.workspace.getActiveTextEditor()));
-    expect(result.cells.map((cell) => [cell.cell_type, cell.source])).toEqual(
+    assert.deepEqual(
+      result.cells.map((cell) => [cell.cell_type, cell.source]),
       original.map((cell) => [cell.cell_type, cell.source]),
     );
-    expect(warnings).not.toHaveBeenCalled();
+    assert.equal(warnings.mock.callCount(), 0);
   });
 
-  it("preserves edits made while the import's descriptor validation is awaiting its tree", async () => {
+  it("preserves edits made while the import's descriptor validation is awaiting its tree", async (t) => {
     const { notebookPath, serialized } = await writeNotebook("edited-collision", [
       originalCell("raw", "before\n# %% [raw]\nafter"),
     ]);
-    const warnings = spyOn(lumine.notifications, "addWarning");
-    const request = await pauseImportValidation(notebookPath);
+    const warnings = t.mock.method(lumine.notifications, "addWarning", () => {});
+    const request = await pauseImportValidation(t, notebookPath);
     try {
       request.editor.setText("User edits remain here");
     } finally {
@@ -407,20 +464,20 @@ describe("notebook marker round-trip", () => {
     }
     await request.pending;
 
-    expect(request.editor.isDestroyed()).toBe(false);
-    expect(request.editor.getText()).toBe("User edits remain here");
-    const [message, options] = warnings.calls.mostRecent().args;
-    expect(message).toContain("source editor changed");
-    expect(options.detail).toContain("Your edits were preserved");
-    expect(info).not.toHaveBeenCalled();
-    expect(await fs.readFile(notebookPath, "utf8")).toBe(serialized);
+    assert.equal(request.editor.isDestroyed(), false);
+    assert.equal(request.editor.getText(), "User edits remain here");
+    const [message, options] = warnings.mock.calls.at(-1).arguments;
+    assert.ok(message.includes("source editor changed"));
+    assert.ok(options.detail.includes("Your edits were preserved"));
+    assert.equal(info.mock.callCount(), 0);
+    assert.equal(await fs.readFile(notebookPath, "utf8"), serialized);
   });
 
-  it("keeps an import editor that was given a save path during validation", async () => {
+  it("keeps an import editor that was given a save path during validation", async (t) => {
     const { notebookPath } = await writeNotebook("saved-collision", [
       originalCell("markdown", "before\n# %% [code]\nafter = 1"),
     ]);
-    const request = await pauseImportValidation(notebookPath);
+    const request = await pauseImportValidation(t, notebookPath);
     const savePath = path.join(temporaryDirectory, "user-saved.ipy");
     try {
       request.editor.getBuffer().setPath(savePath);
@@ -429,20 +486,21 @@ describe("notebook marker round-trip", () => {
     }
     await request.pending;
 
-    expect(request.editor.isDestroyed()).toBe(false);
-    expect(request.editor.getPath()).toBe(savePath);
-    expect(info).not.toHaveBeenCalled();
+    assert.equal(request.editor.isDestroyed(), false);
+    assert.equal(request.editor.getPath(), savePath);
+    assert.equal(info.mock.callCount(), 0);
   });
 
-  it("preserves a grammar override chosen while import validation awaits its tree", async () => {
+  it("preserves a grammar override chosen while import validation awaits its tree", async (t) => {
     const { notebookPath, serialized } = await writeNotebook("grammar-choice", [
       originalCell("markdown", "# Heading\n"),
     ]);
-    const warnings = spyOn(lumine.notifications, "addWarning");
-    const request = await pauseImportValidation(notebookPath);
+    const warnings = t.mock.method(lumine.notifications, "addWarning", () => {});
+    const request = await pauseImportValidation(t, notebookPath);
     const source = request.editor.getText();
     try {
-      expect(lumine.grammars.assignLanguageMode(request.editor.getBuffer(), "source.python")).toBe(
+      assert.equal(
+        lumine.grammars.assignLanguageMode(request.editor.getBuffer(), "source.python"),
         true,
       );
     } finally {
@@ -450,26 +508,36 @@ describe("notebook marker round-trip", () => {
     }
     await request.pending;
 
-    expect(request.editor.isDestroyed()).toBe(false);
-    expect(request.editor.getText()).toBe(source);
-    expect(request.editor.getGrammar().scopeName).toBe("source.python");
-    expect(lumine.grammars.getAssignedLanguageId(request.editor.getBuffer())).toBe("source.python");
-    expect(warnings.calls.mostRecent().args[0]).toContain("source editor changed");
-    expect(info).not.toHaveBeenCalled();
-    expect(await fs.readFile(notebookPath, "utf8")).toBe(serialized);
+    assert.equal(request.editor.isDestroyed(), false);
+    assert.equal(request.editor.getText(), source);
+    assert.equal(request.editor.getGrammar().scopeName, "source.python");
+    assert.equal(
+      lumine.grammars.getAssignedLanguageId(request.editor.getBuffer()),
+      "source.python",
+    );
+    assert.ok(warnings.mock.calls.at(-1).arguments[0].includes("source editor changed"));
+    assert.equal(info.mock.callCount(), 0);
+    assert.equal(await fs.readFile(notebookPath, "utf8"), serialized);
   });
 
-  it("does not overwrite or close an existing editor if a fresh import editor is declined", async () => {
+  it("does not overwrite or close an existing editor if a fresh import editor is declined", async (t) => {
     const { notebookPath } = await writeNotebook("existing-editor", [
       originalCell("raw", "payload"),
     ]);
     const previous = await lumine.workspace.open();
     previous.setText("existing source");
-    spyOn(lumine.workspace, "open").and.resolveTo(previous);
+    t.mock.method(
+      lumine.workspace,
+      "open",
+      (
+        (value) => () =>
+          Promise.resolve(value)
+      )(previous),
+    );
 
     await _loadNotebook(notebookPath);
 
-    expect(previous.isDestroyed()).toBe(false);
-    expect(previous.getText()).toBe("existing source");
+    assert.equal(previous.isDestroyed(), false);
+    assert.equal(previous.getText(), "existing source");
   });
 });
