@@ -1,3 +1,5 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const {
   parseNotebook,
   makeCodeCell,
@@ -5,7 +7,7 @@ const {
   makeRawCell,
   makeNotebook,
   stringifyNotebook,
-} = require("../lib/nbformat");
+} = require("../../lib/nbformat");
 
 // lib/nbformat.js replaced @nteract/commutable, and its whole contract is
 // "what commutable did, byte for byte" — key order, the legacy cell-metadata
@@ -37,11 +39,11 @@ describe("the nbformat model", () => {
         ],
       });
 
-      expect(nb.cells[0].source).toBe("a = 1\nb = 2");
-      expect(nb.cells[0].outputs[0].text).toBe("one\ntwo\n");
-      expect(nb.cells[0].outputs[1].data["text/plain"]).toBe("line\nline");
+      assert.equal(nb.cells[0].source, "a = 1\nb = 2");
+      assert.equal(nb.cells[0].outputs[0].text, "one\ntwo\n");
+      assert.equal(nb.cells[0].outputs[1].data["text/plain"], "line\nline");
       // JSON mimetypes hold real structures, never multiline encodings.
-      expect(nb.cells[0].outputs[1].data["application/vnd+json"]).toEqual({ x: 1 });
+      assert.deepEqual(nb.cells[0].outputs[1].data["application/vnd+json"], { x: 1 });
     });
 
     it("normalizes CRLF sources and tolerates a missing source", () => {
@@ -54,8 +56,8 @@ describe("the nbformat model", () => {
           { cell_type: "markdown", metadata: {} },
         ],
       });
-      expect(nb.cells[0].source).toBe("a\nb");
-      expect(nb.cells[1].source).toBe("");
+      assert.equal(nb.cells[0].source, "a\nb");
+      assert.equal(nb.cells[1].source, "");
     });
 
     it("preserves arrays in application/json instead of joining them as text", () => {
@@ -77,7 +79,7 @@ describe("the nbformat model", () => {
           },
         ],
       });
-      expect(nb.cells[0].outputs[0].data["application/json"]).toEqual(values);
+      assert.deepEqual(nb.cells[0].outputs[0].data["application/json"], values);
     });
 
     it("preserves source line endings only when the literal-source option is selected", () => {
@@ -88,31 +90,34 @@ describe("the nbformat model", () => {
         makeMarkdownCell(source, options),
         makeRawCell(source, options),
       ]);
-      expect(exact.cells.map((cell) => cell.source.join(""))).toEqual([source, source, source]);
-      expect(parseNotebook(exact, options).cells.map((cell) => cell.source)).toEqual([
-        source,
-        source,
-        source,
-      ]);
+      assert.deepEqual(
+        exact.cells.map((cell) => cell.source.join("")),
+        [source, source, source],
+      );
+      assert.deepEqual(
+        parseNotebook(exact, options).cells.map((cell) => cell.source),
+        [source, source, source],
+      );
       const legacy = source.replace(/\r\n/g, "\n");
-      expect(parseNotebook(exact).cells.map((cell) => cell.source)).toEqual([
-        legacy,
-        legacy,
-        legacy,
-      ]);
-      expect(
+      assert.deepEqual(
+        parseNotebook(exact).cells.map((cell) => cell.source),
+        [legacy, legacy, legacy],
+      );
+      assert.deepEqual(
         [makeCodeCell(source), makeMarkdownCell(source), makeRawCell(source)].map((cell) =>
           cell.source.join(""),
         ),
-      ).toEqual([legacy, legacy, legacy]);
-      expect(() =>
-        parseNotebook({ ...exact, cells: [{ cell_type: "raw", source: {} }] }, options),
-      ).toThrowError(TypeError);
+        [legacy, legacy, legacy],
+      );
+      assert.throws(
+        () => parseNotebook({ ...exact, cells: [{ cell_type: "raw", source: {} }] }, options),
+        TypeError,
+      );
     });
 
     it("refuses anything that is not a v4 notebook", () => {
-      expect(() => parseNotebook({ nbformat: 3, nbformat_minor: 0 })).toThrowError(TypeError);
-      expect(() => parseNotebook(null)).toThrowError(TypeError);
+      assert.throws(() => parseNotebook({ nbformat: 3, nbformat_minor: 0 }), TypeError);
+      assert.throws(() => parseNotebook(null), TypeError);
     });
   });
 
@@ -177,20 +182,26 @@ describe("the nbformat model", () => {
         "}",
       ].join("\n");
 
-      expect(stringifyNotebook(notebook)).toBe(golden);
+      assert.equal(stringifyNotebook(notebook), golden);
     });
 
     it("writes an empty source as an empty array, and no kernelspec without one", () => {
       const notebook = makeNotebook([makeCodeCell("")]);
-      expect(notebook.cells[0].source).toEqual([]);
-      expect(notebook.metadata).toEqual({});
+      assert.deepEqual(notebook.cells[0].source, []);
+      assert.deepEqual(notebook.metadata, {});
     });
 
     it("round-trips its own output", () => {
       const notebook = makeNotebook([makeCodeCell("a = 1\nb = 2"), makeMarkdownCell("t\next")]);
       const back = parseNotebook(JSON.parse(stringifyNotebook(notebook)));
-      expect(back.cells.map((cell) => cell.source)).toEqual(["a = 1\nb = 2", "t\next"]);
-      expect(back.cells.map((cell) => cell.cell_type)).toEqual(["code", "markdown"]);
+      assert.deepEqual(
+        back.cells.map((cell) => cell.source),
+        ["a = 1\nb = 2", "t\next"],
+      );
+      assert.deepEqual(
+        back.cells.map((cell) => cell.cell_type),
+        ["code", "markdown"],
+      );
     });
   });
 });
