@@ -1,6 +1,5 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const {
   nextCell,
   previousCell,
@@ -137,7 +136,7 @@ describe("cell navigation", () => {
     editor.setCursorBufferPosition([0, 0]);
 
     await nextCell(editor);
-    assert.ok(editor.getCursorBufferPosition().row === 0);
+    assert.equal(editor.getCursorBufferPosition().row, 0);
   });
 
   it("moves shared marker and body snapshots and selects the moved cell after CRLF normalization", async (t) => {
@@ -198,12 +197,7 @@ describe("cell navigation", () => {
 
     try {
       assert.equal(getCommentStartString(fakeEditor), "/*");
-      assert.ok(
-        ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-          getCommentDelimitersForBufferPosition.mock.calls,
-          [[2, 4]],
-        ),
-      );
+      globalThis.assertCalledWith(getCommentDelimitersForBufferPosition, [2, 4]);
     } finally {
       buffer.destroy();
     }

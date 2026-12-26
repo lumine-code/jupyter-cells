@@ -295,7 +295,7 @@ describe("the code-lens provider", () => {
     assert.ok(lumine.notifications.getNotifications().at(-1).getMessage().includes("jupyter-repl"));
   });
 
-  it("invalidates when the setting flips", async (t) => {
+  it("invalidates when the setting flips", (t) => {
     const invalidated = t.mock.fn();
     disposables.add(provider.onDidInvalidate(invalidated));
 
@@ -313,18 +313,8 @@ describe("the code-lens provider", () => {
     editor.setText(`${markers}\n# %% Another cell\n`);
     await provider.codeLenses(editor);
 
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        invalidated.mock.calls,
-        [{ editor }],
-      ),
-    );
-    assert.ok(
-      !((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        invalidated.mock.calls,
-        [{}],
-      ),
-    );
+    globalThis.assertCalledWith(invalidated, { editor });
+    assert.ok(!invalidated.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [{}])));
   });
 
   it("emits nothing for a file with no markers", async () => {

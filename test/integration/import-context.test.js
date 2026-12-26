@@ -278,18 +278,15 @@ describe("Notebook import opening context", () => {
     lumine.commands.dispatch(pane.getElement(), "jupyter-cells:import-notebook");
 
     assert.equal(command.mock.calls.at(-1).arguments[0].pane, pane);
-    assert.deepEqual(
-      dialog.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(dialog), [
       [
-        [
-          {
-            title: "Import Notebook",
-            filters: [{ name: "Jupyter Notebooks", extensions: ["ipynb"] }],
-            properties: ["openFile", "multiSelections"],
-          },
-        ],
+        {
+          title: "Import Notebook",
+          filters: [{ name: "Jupyter Notebooks", extensions: ["ipynb"] }],
+          properties: ["openFile", "multiSelections"],
+        },
       ],
-    );
+    ]);
     assert.equal(mainDialog.mock.callCount(), 0);
     workspace.getMainWindow().getEditorContainer().getActivePane().activate();
     release({ canceled: false, filePaths: [notebookPath] });
@@ -460,15 +457,12 @@ describe("Notebook import opening context", () => {
           assert.equal(survivor.importOutputs.mock.calls.at(0).arguments[0], editor);
           assert.deepEqual(survivor.importOutputs.mock.calls.at(0).arguments[1].outputs, [payload]);
         } else {
-          assert.deepEqual(
-            info.mock.calls.map((call) => call.arguments),
+          assert.deepEqual(globalThis.callArgs(info), [
             [
-              [
-                "Install the jupyter-repl package to render the notebook's saved results inline.",
-                { window: original.getContainer().getWindow() },
-              ],
+              "Install the jupyter-repl package to render the notebook's saved results inline.",
+              { window: original.getContainer().getWindow() },
             ],
-          );
+          ]);
         }
       } finally {
         cleanup.dispose();

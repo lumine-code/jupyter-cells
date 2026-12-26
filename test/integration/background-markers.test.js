@@ -54,7 +54,7 @@ describe("background cell boundary detection", () => {
     analyze.mock.resetCalls();
     assert.deepEqual(await cells.updateCellMarkers(editor, { background: true }), []);
     assert.equal(analyze.mock.callCount(), 0);
-    assert.ok(editor.getBuffer().cellMarkerLayer.getMarkerCount() === 0);
+    assert.equal(editor.getBuffer().cellMarkerLayer.getMarkerCount(), 0);
   });
 
   it("preserves marker forms already accepted by the legacy matcher", async () => {

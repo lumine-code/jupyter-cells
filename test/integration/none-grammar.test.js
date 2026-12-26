@@ -51,7 +51,7 @@ describe("Cell boundaries with no grammar", () => {
     lumine.grammars.assignGrammar(editor, grammar);
 
     await pending;
-    assert.ok(editor.buffer.cellMarkerLayer.getMarkerCount() === 0);
+    assert.equal(editor.buffer.cellMarkerLayer.getMarkerCount(), 0);
     await cells.updateCellMarkers(editor);
     assert.equal(editor.buffer.cellMarkerLayer.getMarkerCount(), 1);
   });

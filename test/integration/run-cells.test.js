@@ -104,7 +104,7 @@ describe("the cell run commands", () => {
     const step = () => dispatch("jupyter-cells:move-down-and-run-cell");
     await step();
     assert.equal(editor.getCursorBufferPosition().row, 2);
-    assert.ok(execution.calls.length === 0);
+    assert.equal(execution.calls.length, 0);
     await step();
     await step();
     assert.deepEqual(

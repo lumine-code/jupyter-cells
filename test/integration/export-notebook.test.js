@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("fs").promises;
 const os = require("os");
 const path = require("path");
@@ -286,14 +285,10 @@ describe("notebook marker round-trip", () => {
       roundTripped.cells.map((cell) => cell.source),
       ["value = 1", "Heading\nbody"],
     );
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        info.mock.calls,
-        [
-          "Install the jupyter-repl package to render the notebook's saved results inline.",
-          { window: lumine.workspace.getMainWindow() },
-        ],
-      ),
+    globalThis.assertCalledWith(
+      info,
+      "Install the jupyter-repl package to render the notebook's saved results inline.",
+      { window: lumine.workspace.getMainWindow() },
     );
     assert.equal(editor.getGrammar().scopeName, "source.python.ipy");
     assert.equal(
