@@ -68,14 +68,7 @@ describe("cell navigation", () => {
         return target[key];
       },
     });
-    t.mock.method(
-      cells,
-      "refreshIndex",
-      (
-        (value) => () =>
-          Promise.resolve(value)
-      )({ ...index, entries }),
-    );
+    t.mock.method(cells, "refreshIndex", globalThis.mockResult.resolve({ ...index, entries }));
     editor.setCursorBufferPosition([257, 0]);
     await nextCell(editor);
     assert.equal(editor.getCursorBufferPosition().row, 259);
@@ -184,10 +177,7 @@ describe("cell navigation", () => {
   it("looks up an indented line and falls back to a block-comment opener", (t) => {
     const buffer = new TextBuffer({ text: "\n\n    value" });
     const getCommentDelimitersForBufferPosition = t.mock.fn(
-      (
-        (value) => () =>
-          value
-      )({ block: ["/* ", " */"] }),
+      globalThis.mockResult.value({ block: ["/* ", " */"] }),
     );
     const fakeEditor = {
       getCursorBufferPosition: () => ({ row: 2, column: 11 }),

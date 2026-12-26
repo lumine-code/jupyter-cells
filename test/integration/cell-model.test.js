@@ -317,10 +317,7 @@ describe("settled typed cell descriptors", () => {
     t.mock.method(
       editor,
       "whenGrammarSettled",
-      (
-        (value) => () =>
-          value
-      )(
+      globalThis.mockResult.value(
         new Promise((resolve) => {
           release = resolve;
         }),

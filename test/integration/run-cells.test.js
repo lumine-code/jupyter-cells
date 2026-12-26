@@ -525,10 +525,7 @@ describe("the cell run commands", () => {
     t.mock.method(
       mode,
       "atGrammarSettlement",
-      (
-        (value) => () =>
-          value
-      )(
+      globalThis.mockResult.value(
         new Promise((resolve) => {
           release = resolve;
         }),

@@ -31,10 +31,7 @@ describe("notebook export", () => {
     const choosePath = t.mock.method(
       lumine.window,
       "showSaveDialog",
-      (
-        (value) => () =>
-          value
-      )(Promise.resolve({ canceled: true })),
+      globalThis.mockResult.value(Promise.resolve({ canceled: true })),
     );
 
     await exportNotebook(editor);
@@ -65,10 +62,7 @@ describe("notebook export", () => {
     t.mock.method(
       lumine.window,
       "showSaveDialog",
-      (
-        (value) => () =>
-          Promise.resolve(value)
-      )({ canceled: false, filePath }),
+      globalThis.mockResult.resolve({ canceled: false, filePath }),
     );
 
     const pending = exportNotebook(editor);
@@ -97,10 +91,7 @@ describe("notebook export", () => {
     t.mock.method(
       lumine.window,
       "showSaveDialog",
-      (
-        (value) => () =>
-          Promise.resolve(value)
-      )({ canceled: false, filePath }),
+      globalThis.mockResult.resolve({ canceled: false, filePath }),
     );
 
     await exportNotebook(editor);
@@ -115,10 +106,7 @@ describe("notebook export", () => {
       t.mock.method(
         lumine.window,
         "showSaveDialog",
-        (
-          (value) => () =>
-            Promise.resolve(value)
-        )({ canceled: false, filePath }),
+        globalThis.mockResult.resolve({ canceled: false, filePath }),
       );
       const ready = Promise.withResolvers();
       const prepared = Promise.withResolvers();
@@ -148,10 +136,7 @@ describe("notebook export", () => {
     t.mock.method(
       lumine.window,
       "showSaveDialog",
-      (
-        (value) => () =>
-          Promise.resolve(value)
-      )({ canceled: false, filePath }),
+      globalThis.mockResult.resolve({ canceled: false, filePath }),
     );
     const ready = Promise.withResolvers();
     const prepared = Promise.withResolvers();
@@ -521,14 +506,7 @@ describe("notebook marker round-trip", () => {
     ]);
     const previous = await lumine.workspace.open();
     previous.setText("existing source");
-    t.mock.method(
-      lumine.workspace,
-      "open",
-      (
-        (value) => () =>
-          Promise.resolve(value)
-      )(previous),
-    );
+    t.mock.method(lumine.workspace, "open", () => Promise.resolve(previous));
 
     await _loadNotebook(notebookPath);
 

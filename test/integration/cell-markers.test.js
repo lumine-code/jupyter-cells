@@ -114,10 +114,7 @@ describe("shared cell boundary decorations", () => {
     const settle = t.mock.method(
       editor,
       "whenGrammarSettled",
-      (
-        (value) => () =>
-          value
-      )(held.promise),
+      globalThis.mockResult.value(held.promise),
     );
     lumine.config.set("jupyter-cells.cellMarkers", true);
     markers.watchEditor(split);

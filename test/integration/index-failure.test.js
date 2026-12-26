@@ -12,10 +12,7 @@ describe("Cell indexes after syntax failures", () => {
     t.mock.method(
       editor,
       "getGrammar",
-      (
-        (value) => () =>
-          value
-      )({ scopeName: "source.python" }),
+      globalThis.mockResult.value({ scopeName: "source.python" }),
     );
     editor.setText("# %%\nvalue = 1\n");
     editor.getBuffer().getLanguageMode().asynchronousSyntax = true;
@@ -78,10 +75,7 @@ describe("Cell indexes after syntax failures", () => {
   it("does not report a background failure from an editor that has closed", async () => {
     let reject;
     editor.whenGrammarSettled.mock.mockImplementation(
-      (
-        (value) => () =>
-          value
-      )(
+      globalThis.mockResult.value(
         new Promise((_, fail) => {
           reject = fail;
         }),
