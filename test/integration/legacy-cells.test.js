@@ -5,6 +5,94 @@ const legacy = require("../../lib/legacy-cells");
 const syntax = require("../../lib/syntax-index");
 
 describe("bounded cell marker reads", () => {
+  it("yields to cancellation even when every candidate is rejected by syntax", async () => {
+    const buffer = new TextBuffer({ text: "# %%\n".repeat(2000) });
+    const controller = new AbortController();
+    let probes = 0;
+    const context = {
+      getBuffer: () => buffer,
+      getCommentStringsForBufferPosition: () => ({ commentStartString: "#" }),
+      scopeDescriptorForBufferPosition() {
+        if (++probes === 1) setImmediate(() => controller.abort());
+        return { getScopeChain: () => "string" };
+      },
+    };
+    try {
+      await assert.rejects(
+        syntax.legacy(
+          context,
+          { cursor: new Point(0, 0) },
+          {
+            signal: controller.signal,
+            emit: () => assert.fail("Rejected markers must not be sent"),
+          },
+        ),
+        { name: "AbortError" },
+      );
+      assert.ok(probes > 0 && probes < 2000);
+    } finally {
+      buffer.destroy();
+    }
+  });
+
+  it("pauses inside a long run before requesting comment delimiters", async () => {
+    const buffer = new TextBuffer({ text: " ".repeat(2 * 1024 * 1024) + "# %%" });
+    const controller = new AbortController();
+    const context = {
+      getBuffer: () => buffer,
+      getCommentStringsForBufferPosition: () => assert.fail("The scan was cancelled"),
+    };
+    try {
+      setImmediate(() => controller.abort());
+      await assert.rejects(
+        syntax.legacy(context, { cursor: new Point(0, 0) }, { signal: controller.signal }),
+        { name: "AbortError" },
+      );
+    } finally {
+      buffer.destroy();
+    }
+  });
+
+  it("awaits each marker packet before scanning the next and preserves renderer results", async () => {
+    const text = "# %% [raw]\n# <markdown>\n# In[1]\n".repeat(190);
+    const buffer = new TextBuffer({ text });
+    const packets = [];
+    let probes = 0;
+    const context = {
+      getBuffer: () => buffer,
+      getCommentStringsForBufferPosition: () => ({ commentDelimiters: { line: "# " } }),
+      scopeDescriptorForBufferPosition() {
+        probes++;
+        return { getScopeChain: () => "comment.line" };
+      },
+    };
+    try {
+      const result = await syntax.legacy(
+        context,
+        { cursor: new Point(0, 0) },
+        {
+          signal: new AbortController().signal,
+          async emit({ field, records }) {
+            assert.equal(field, "markers");
+            packets.push(records);
+            const seen = probes;
+            assert.equal(seen, packets.flat().length);
+            await new Promise((resolve) => setImmediate(resolve));
+            assert.equal(probes, seen);
+          },
+        },
+      );
+      assert.deepEqual(result, { comment: "#" });
+      assert.deepEqual(
+        packets.map((packet) => packet.length),
+        [256, 256, 58],
+      );
+      assert.deepEqual(packets.flat(), legacy.collect(context, "#", false).markers);
+    } finally {
+      buffer.destroy();
+    }
+  });
+
   it("finds a split comment opener and a typed marker past the native search limit", async () => {
     const seed = new TextBuffer({ text: " ".repeat(1024) });
     let spaces = seed.getTextSnapshot();
